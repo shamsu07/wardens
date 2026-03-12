@@ -1,0 +1,7 @@
+modules:
+  http_get:
+    prober: http
+    timeout: 4s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4

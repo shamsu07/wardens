@@ -1,7 +1,7 @@
 """Unit tests for the DockerClient wrapper."""
 
-from docker.errors import NotFound
 import pytest
+from docker.errors import NotFound
 from pytest_mock import MockerFixture
 
 from wardens.clients.docker_client import DockerClient
@@ -11,11 +11,18 @@ from wardens.clients.docker_client import DockerClient
 def mock_sdk(mocker: MockerFixture) -> object:
     sdk = mocker.MagicMock()
     container = mocker.MagicMock()
+    container.id = "abc123"
     container.attrs = {
         "HostConfig": {
             "CpuQuota": 100000,
             "Memory": 536870912,
         }
+    }
+    container.labels = {
+        "com.docker.compose.service": "myservice",
+        "com.docker.compose.project": "target",
+        "com.docker.compose.project.working_dir": "/workspace/project",
+        "com.docker.compose.project.config_files": "/workspace/project/docker-compose.yml",
     }
     sdk.containers.get.return_value = container
     return sdk
@@ -85,6 +92,13 @@ def test_update_container_resources_calls_sdk(client: DockerClient, mock_sdk: ob
     )
 
 
+def test_update_container_resources_accepts_partial_updates(
+    client: DockerClient, mock_sdk: object
+) -> None:
+    client.update_container_resources("myservice", cpu_quota=50000)
+    mock_sdk.containers.get.return_value.update.assert_called_once_with(cpu_quota=50000)
+
+
 def test_get_container_resource_limits_returns_correct_types(
     client: DockerClient,
 ) -> None:
@@ -93,3 +107,41 @@ def test_get_container_resource_limits_returns_correct_types(
     assert isinstance(limits["mem_limit"], int)
     assert limits["cpu_quota"] == 100000
     assert limits["mem_limit"] == 536870912
+
+
+def test_restore_container_resources_recreates_for_unlimited_memory(
+    client: DockerClient, mocker: MockerFixture
+) -> None:
+    remove_mock = mocker.patch.object(client, "remove_container_resource_limits")
+
+    client.restore_container_resources("myservice", cpu_quota=0, mem_limit=0)
+
+    remove_mock.assert_called_once_with("myservice")
+
+
+def test_remove_container_resource_limits_recreates_compose_service(
+    client: DockerClient, mocker: MockerFixture
+) -> None:
+    run_mock = mocker.patch("wardens.clients.docker_client.subprocess.run")
+
+    client.remove_container_resource_limits("myservice")
+
+    run_mock.assert_called_once_with(
+        [
+            "docker",
+            "compose",
+            "--project-name",
+            "target",
+            "-f",
+            "/workspace/project/docker-compose.yml",
+            "up",
+            "-d",
+            "--force-recreate",
+            "--no-deps",
+            "myservice",
+        ],
+        check=True,
+        cwd="/workspace/project",
+        capture_output=True,
+        text=True,
+    )

@@ -17,6 +17,7 @@ def build_strategy_mutation_prompt(
 
     Returns:
         A fully formatted prompt string ready to send to the Claude API.
+
     """
     history_json = json.dumps(round_history, indent=2)
     available_vectors = ["network_chaos", "resource_starvation", "container_kill", "cascade"]
@@ -46,7 +47,8 @@ Recent round history:
 Available attack vectors: {json.dumps(available_vectors)}
 Available target services: {json.dumps(available_services)}
 
-Respond ONLY with the following JSON object. No preamble, no markdown, no explanation outside the JSON:
+Respond ONLY with the following JSON object.
+No preamble, no markdown, no explanation outside the JSON:
 {{
   "recommended_vector": "<one of the available attack vectors>",
   "target_service": "<one of the available target services>",
@@ -69,6 +71,7 @@ def build_root_cause_prompt(
 
     Returns:
         A fully formatted prompt string ready to send to the Claude API.
+
     """
     report_json = json.dumps(anomaly_report, indent=2)
     attacks_json = json.dumps(recent_attacks, indent=2)
@@ -84,11 +87,14 @@ Recent attack history (last 3 known attacks):
 
 Based on the degraded services and attack history, identify the most likely root cause.
 
-Respond ONLY with the following JSON object. No preamble, no markdown, no explanation outside the JSON:
+Respond ONLY with the following JSON object.
+No preamble, no markdown, no explanation outside the JSON:
 {{
-  "suspected_vector": "<one of: network_chaos | resource_starvation | container_kill | cascade | unknown>",
+  "suspected_vector":
+    "<one of: network_chaos | resource_starvation | container_kill | cascade | unknown>",
   "affected_service_chain": ["<service>", "<service>"],
   "confidence": <float between 0.0 and 1.0>,
-  "recommended_remediation": "<one of: restart_container | remove_toxics | restore_resources | unknown>",
+  "recommended_remediation":
+    "<one of: restart_container | remove_toxics | restore_resources | unknown>",
   "remediation_target": "<service name>"
 }}"""

@@ -1,6 +1,7 @@
 """Unit tests for the OrchestratorAgent."""
 
 import json
+import time
 
 import pytest
 from pytest_mock import MockerFixture
@@ -28,6 +29,7 @@ def _make_result(round_number: int, red: float, blue: float) -> RoundResult:
         attack_vector="network_chaos",
         detection_time_seconds=10.0,
         remediation_time_seconds=20.0,
+        breach_duration_seconds=30.0,
         slo_breached=True,
         red_score=red,
         blue_score=blue,
@@ -116,3 +118,33 @@ async def test_escalation_level_clamped_after_mutation(
     await orchestrator._maybe_mutate_strategy()
 
     assert orchestrator.state.escalation_level == EscalationLevel.THREE
+
+
+@pytest.mark.asyncio
+async def test_recovery_timing_is_recorded_on_slo_recovered(
+    bus: EventBus, config: Config, mocker: MockerFixture
+) -> None:
+    anthropic_mock = mocker.MagicMock()
+    orchestrator = OrchestratorAgent(bus=bus, config=config, anthropic_client=anthropic_mock)
+    await orchestrator.start()
+    orchestrator._round_start_time = time.monotonic() - 5.0
+
+    await orchestrator.handle(
+        AgentMessage(
+            sender="sentinel",
+            type=MessageType.SLO_BREACHED,
+            payload={},
+            correlation_id="attack-correlation",
+        )
+    )
+    await orchestrator.handle(
+        AgentMessage(
+            sender="sentinel",
+            type=MessageType.SLO_RECOVERED,
+            payload={},
+            correlation_id="attack-correlation",
+        )
+    )
+
+    assert orchestrator._remediation_time is not None
+    assert orchestrator._breach_duration_seconds is not None

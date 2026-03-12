@@ -5,12 +5,13 @@ from typing import ClassVar
 
 import anthropic
 import structlog
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from wardens.agents.base import BaseAgent
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 from wardens.config import Config
+from wardens.orchestrator.prompts import build_root_cause_prompt
 
 logger = structlog.get_logger(__name__)
 
@@ -48,6 +49,7 @@ class RootCauseAgent(BaseAgent):
             bus: Shared event bus.
             config: Application configuration (holds the API key, indirectly).
             anthropic_client: Pre-constructed Anthropic API client.
+
         """
         super().__init__(self.AGENT_ID, bus)
         self._config = config
@@ -69,6 +71,7 @@ class RootCauseAgent(BaseAgent):
 
         Args:
             message: ANOMALY_DETECTED message from the AnomalyDetectorAgent.
+
         """
         try:
             analysis = await self._query_claude(message.payload)
@@ -89,6 +92,7 @@ class RootCauseAgent(BaseAgent):
 
         Args:
             message: ATTACK_COMPLETED message.
+
         """
         self._recent_attacks.append(
             {
@@ -111,9 +115,8 @@ class RootCauseAgent(BaseAgent):
         Raises:
             json.JSONDecodeError: If Claude returns non-JSON text.
             ValidationError: If Claude's JSON does not match the expected schema.
-        """
-        from wardens.orchestrator.prompts import build_root_cause_prompt
 
+        """
         prompt = build_root_cause_prompt(anomaly_payload, self._recent_attacks)
         response = self._anthropic.messages.create(
             model="claude-opus-4-5",
@@ -129,6 +132,7 @@ class RootCauseAgent(BaseAgent):
 
         Args:
             correlation_id: The correlation ID to carry forward.
+
         """
         fallback = RootCauseAnalysis(
             suspected_vector="unknown",

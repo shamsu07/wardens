@@ -23,9 +23,9 @@ class Scorer:
 
     Scoring rules:
     - Red scores if detection_time_seconds is None (undetected) or > 60s.
-    - Red scores if SLO breach duration exceeds 120s.
+    - Red scores if the real SLO breach duration exceeds 120s.
     - Blue scores if detection < 30s.
-    - Blue scores if remediation restores SLO within 60s of detection.
+    - Blue scores if the SLO recovers within 60s of detection.
     """
 
     def score_round(self, round_result: RoundResult) -> RoundResult:
@@ -37,12 +37,14 @@ class Scorer:
 
         Returns:
             A new RoundResult with red_score and blue_score fields set.
+
         """
         red = 0.0
         blue = 0.0
 
         detection = round_result.detection_time_seconds
         remediation = round_result.remediation_time_seconds
+        breach_duration = round_result.breach_duration_seconds
 
         if detection is None:
             red += RED_UNDETECTED_POINTS
@@ -55,14 +57,17 @@ class Scorer:
                 detection_seconds=detection,
             )
 
-        if round_result.slo_breached and remediation is not None:
-            if remediation > SLO_BREACH_DURATION_THRESHOLD_SECONDS:
-                red += RED_LONG_BREACH_POINTS
-                logger.info(
-                    "score_red_long_breach",
-                    round=round_result.round_number,
-                    remediation_seconds=remediation,
-                )
+        if (
+            round_result.slo_breached
+            and breach_duration is not None
+            and breach_duration > SLO_BREACH_DURATION_THRESHOLD_SECONDS
+        ):
+            red += RED_LONG_BREACH_POINTS
+            logger.info(
+                "score_red_long_breach",
+                round=round_result.round_number,
+                breach_duration_seconds=breach_duration,
+            )
 
         if detection is not None and detection < DETECTION_FAST_THRESHOLD_SECONDS:
             blue += BLUE_FAST_DETECTION_POINTS

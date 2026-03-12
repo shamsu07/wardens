@@ -1,6 +1,6 @@
 """AnomalyDetectorAgent — builds structured anomaly reports from Prometheus data."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
 import structlog
@@ -8,7 +8,7 @@ import structlog
 from wardens.agents.base import BaseAgent
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
-from wardens.clients.prometheus_client import PrometheusClient
+from wardens.clients.prometheus_client import MetricsUnavailableError, PrometheusClient
 
 logger = structlog.get_logger(__name__)
 
@@ -44,6 +44,7 @@ class AnomalyDetectorAgent(BaseAgent):
         Args:
             bus: Shared event bus.
             prometheus: Prometheus client for metric queries.
+
         """
         super().__init__(self.AGENT_ID, bus)
         self._prometheus = prometheus
@@ -62,6 +63,7 @@ class AnomalyDetectorAgent(BaseAgent):
 
         Args:
             message: SLO_BREACHED message from the SentinelAgent.
+
         """
         try:
             report = self._build_anomaly_report()
@@ -73,7 +75,10 @@ class AnomalyDetectorAgent(BaseAgent):
                     correlation_id=message.correlation_id,
                 )
             )
-            self._log.info("anomaly_report_published", degraded_services=report["degraded_services"])
+            self._log.info(
+                "anomaly_report_published",
+                degraded_services=report["degraded_services"],
+            )
         except Exception:
             self._log.exception("anomaly_detection_failed")
 
@@ -83,28 +88,63 @@ class AnomalyDetectorAgent(BaseAgent):
         Returns:
             A dict describing degraded services, metric snapshots, and the
             analysis window start timestamp.
+
         """
-        now = datetime.now(tz=timezone.utc)
+        now = datetime.now(tz=UTC)
         window_start = now - timedelta(seconds=ANALYSIS_WINDOW_SECONDS)
         degraded_services: list[dict[str, object]] = []
+        telemetry_gaps: list[dict[str, str]] = []
+        metrics_by_service: dict[str, dict[str, object]] = {
+            service: {
+                "service": service,
+                "error_rate_percent": None,
+                "p99_latency_ms": None,
+                "restart_count": 0,
+            }
+            for service in MONITORED_SERVICES
+        }
+
+        try:
+            metrics_by_service["frontend"]["error_rate_percent"] = (
+                self._prometheus.get_frontend_http_error_rate()
+            )
+            metrics_by_service["frontend"]["p99_latency_ms"] = (
+                self._prometheus.get_frontend_p99_latency_ms()
+            )
+        except MetricsUnavailableError as exc:
+            telemetry_gaps.append(
+                {
+                    "service": "frontend",
+                    "metric": "frontend_probe",
+                    "reason": str(exc),
+                }
+            )
 
         for service in MONITORED_SERVICES:
-            error_rate = self._prometheus.get_http_error_rate(service)
-            latency_ms = self._prometheus.get_p99_latency_ms(service)
-            restarts = self._prometheus.get_container_restart_delta(service)
-
-            if error_rate > 0.0 or latency_ms > 0.0 or restarts > 0:
-                degraded_services.append(
+            try:
+                restarts = self._prometheus.get_container_restart_delta(service)
+            except MetricsUnavailableError as exc:
+                telemetry_gaps.append(
                     {
                         "service": service,
-                        "error_rate_percent": error_rate,
-                        "p99_latency_ms": latency_ms,
-                        "restart_count": restarts,
+                        "metric": "container_restart_delta",
+                        "reason": str(exc),
                     }
                 )
+                continue
+
+            metrics_by_service[service]["restart_count"] = restarts
+
+        for service_metrics in metrics_by_service.values():
+            error_rate = service_metrics["error_rate_percent"]
+            latency_ms = service_metrics["p99_latency_ms"]
+            restarts = service_metrics["restart_count"]
+            if error_rate or latency_ms or restarts:
+                degraded_services.append(service_metrics)
 
         return {
             "degraded_services": degraded_services,
+            "telemetry_gaps": telemetry_gaps,
             "analysis_window_start": window_start.isoformat(),
             "analysis_window_end": now.isoformat(),
             "total_services_checked": len(MONITORED_SERVICES),

@@ -3,7 +3,7 @@
 import pytest
 from pytest_mock import MockerFixture
 
-from wardens.agents.red.container_kill import ContainerKillAgent
+from wardens.agents.red.container_kill import PROTECTED_CONTAINERS, ContainerKillAgent
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 
@@ -19,9 +19,7 @@ def mock_docker(mocker: MockerFixture) -> object:
 
 
 @pytest.mark.asyncio
-async def test_attack_initiated_on_round_start(
-    bus: EventBus, mock_docker: object
-) -> None:
+async def test_attack_initiated_on_round_start(bus: EventBus, mock_docker: object) -> None:
     agent = ContainerKillAgent(bus=bus, docker=mock_docker)
     await agent.start()
 
@@ -36,7 +34,11 @@ async def test_attack_initiated_on_round_start(
         AgentMessage(
             sender="orchestrator",
             type=MessageType.ROUND_START,
-            payload={"round_number": 1, "escalation_level": 1},
+            payload={
+                "round_number": 1,
+                "escalation_level": 1,
+                "attack_vector": "container_kill",
+            },
         )
     )
 
@@ -44,9 +46,7 @@ async def test_attack_initiated_on_round_start(
 
 
 @pytest.mark.asyncio
-async def test_cleanup_called_on_round_end(
-    bus: EventBus, mock_docker: object
-) -> None:
+async def test_cleanup_called_on_round_end(bus: EventBus, mock_docker: object) -> None:
     agent = ContainerKillAgent(bus=bus, docker=mock_docker)
     await agent.start()
 
@@ -54,7 +54,11 @@ async def test_cleanup_called_on_round_end(
         AgentMessage(
             sender="orchestrator",
             type=MessageType.ROUND_START,
-            payload={"round_number": 1, "escalation_level": 1},
+            payload={
+                "round_number": 1,
+                "escalation_level": 1,
+                "attack_vector": "container_kill",
+            },
         )
     )
     assert len(agent._killed) > 0
@@ -70,11 +74,7 @@ async def test_cleanup_called_on_round_end(
 
 
 @pytest.mark.asyncio
-async def test_infrastructure_containers_never_targeted(
-    bus: EventBus, mock_docker: object
-) -> None:
-    from wardens.agents.red.container_kill import PROTECTED_CONTAINERS
-
+async def test_infrastructure_containers_never_targeted(bus: EventBus, mock_docker: object) -> None:
     agent = ContainerKillAgent(bus=bus, docker=mock_docker)
     await agent.start()
 
@@ -82,7 +82,11 @@ async def test_infrastructure_containers_never_targeted(
         AgentMessage(
             sender="orchestrator",
             type=MessageType.ROUND_START,
-            payload={"round_number": 1, "escalation_level": 3},
+            payload={
+                "round_number": 1,
+                "escalation_level": 3,
+                "attack_vector": "container_kill",
+            },
         )
     )
 

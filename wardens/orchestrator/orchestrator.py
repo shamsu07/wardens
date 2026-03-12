@@ -13,13 +13,13 @@ from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 from wardens.config import Config
 from wardens.orchestrator.game_state import EscalationLevel, GameState, RoundResult
+from wardens.orchestrator.prompts import build_strategy_mutation_prompt
 from wardens.orchestrator.scorer import Scorer
 
 logger = structlog.get_logger(__name__)
 
 BLUE_WIN_RATE_THRESHOLD: float = 0.70
 MIN_ROUNDS_FOR_MUTATION: int = 3
-ROUND_DURATION_SECONDS: float = 30.0
 
 
 class OrchestratorAgent(BaseAgent):
@@ -44,6 +44,7 @@ class OrchestratorAgent(BaseAgent):
             bus: Shared event bus.
             config: Application configuration.
             anthropic_client: Pre-constructed Anthropic API client.
+
         """
         super().__init__(self.AGENT_ID, bus)
         self._config = config
@@ -52,11 +53,13 @@ class OrchestratorAgent(BaseAgent):
         self._scorer = Scorer()
         self._running = False
         self._round_start_time: float = 0.0
+        self._breach_started_at: float | None = None
+        self._breach_duration_seconds: float | None = None
         self._detection_time: float | None = None
         self._remediation_time: float | None = None
         self._slo_breached_in_round = False
-        self._current_attack_vector = "network_chaos"
-        self._current_target_service = "productcatalogservice"
+        self._current_attack_vector = config.initial_attack_vector
+        self._current_target_service = config.initial_target_service
 
     async def start(self) -> None:
         """Start subscribing to all message types."""
@@ -74,6 +77,7 @@ class OrchestratorAgent(BaseAgent):
 
         Args:
             message: Any message published on the event bus.
+
         """
         try:
             if message.type == MessageType.ATTACK_INITIATED:
@@ -86,11 +90,10 @@ class OrchestratorAgent(BaseAgent):
                 self._slo_breached_in_round = True
                 if self._detection_time is None:
                     self._detection_time = time.monotonic() - self._round_start_time
-            elif message.type == MessageType.REMEDIATION_APPLIED:
-                if self._remediation_time is None and self._detection_time is not None:
-                    self._remediation_time = (
-                        time.monotonic() - self._round_start_time - self._detection_time
-                    )
+                if self._breach_started_at is None:
+                    self._breach_started_at = time.monotonic()
+            elif message.type == MessageType.SLO_RECOVERED:
+                self._record_recovery()
         except Exception:
             self._log.exception("handle_error", message_type=message.type)
 
@@ -116,9 +119,12 @@ class OrchestratorAgent(BaseAgent):
 
         Args:
             round_num: The 1-based round number.
+
         """
         self._state.current_round = round_num
         self._round_start_time = time.monotonic()
+        self._breach_started_at = None
+        self._breach_duration_seconds = None
         self._detection_time = None
         self._remediation_time = None
         self._slo_breached_in_round = False
@@ -143,7 +149,7 @@ class OrchestratorAgent(BaseAgent):
             )
         )
 
-        await asyncio.sleep(ROUND_DURATION_SECONDS)
+        await asyncio.sleep(self._config.round_duration_seconds)
 
         await self.publish(
             AgentMessage(
@@ -153,11 +159,16 @@ class OrchestratorAgent(BaseAgent):
             )
         )
 
+        if self._slo_breached_in_round:
+            await asyncio.sleep(self._config.post_round_observation_seconds)
+        self._close_open_breach()
+
         result = RoundResult(
             round_number=round_num,
             attack_vector=self._current_attack_vector,
             detection_time_seconds=self._detection_time,
             remediation_time_seconds=self._remediation_time,
+            breach_duration_seconds=self._breach_duration_seconds,
             slo_breached=self._slo_breached_in_round,
             red_score=0.0,
             blue_score=0.0,
@@ -205,8 +216,6 @@ class OrchestratorAgent(BaseAgent):
 
     async def _call_claude_strategy_mutation(self) -> None:
         """Query Claude for a new attack strategy and apply the recommendation."""
-        from wardens.orchestrator.prompts import build_strategy_mutation_prompt
-
         recent = self._state.round_history[-MIN_ROUNDS_FOR_MUTATION:]
         prompt = build_strategy_mutation_prompt(
             round_history=[r.model_dump() for r in recent],
@@ -220,7 +229,9 @@ class OrchestratorAgent(BaseAgent):
         raw = response.content[0].text  # type: ignore[union-attr]
         data = json.loads(raw)
 
-        self._current_attack_vector = str(data.get("recommended_vector", self._current_attack_vector))
+        self._current_attack_vector = str(
+            data.get("recommended_vector", self._current_attack_vector)
+        )
         self._current_target_service = str(data.get("target_service", self._current_target_service))
 
         raw_adjustment = int(data.get("escalation_adjustment", 0))
@@ -249,11 +260,38 @@ class OrchestratorAgent(BaseAgent):
             )
         )
 
+    def _record_recovery(self) -> None:
+        """Record the end of the current SLO breach, if one is active."""
+        if self._breach_started_at is None:
+            return
+
+        recovered_at = time.monotonic()
+        breach_duration = recovered_at - self._breach_started_at
+        total_breach_duration = (self._breach_duration_seconds or 0.0) + breach_duration
+        self._breach_duration_seconds = total_breach_duration
+        self._breach_started_at = None
+
+        if self._detection_time is None or self._remediation_time is not None:
+            return
+
+        elapsed_since_round_start = recovered_at - self._round_start_time
+        self._remediation_time = max(0.0, elapsed_since_round_start - self._detection_time)
+
+    def _close_open_breach(self) -> None:
+        """Account for any breach that is still active when the round is scored."""
+        if self._breach_started_at is None:
+            return
+
+        breach_duration = time.monotonic() - self._breach_started_at
+        self._breach_duration_seconds = (self._breach_duration_seconds or 0.0) + breach_duration
+        self._breach_started_at = None
+
     @property
     def state(self) -> GameState:
         """Return the current game state (read-only reference).
 
         Returns:
             The live GameState object.
+
         """
         return self._state

@@ -16,8 +16,8 @@ def bus() -> EventBus:
 @pytest.fixture
 def mock_prometheus(mocker: MockerFixture) -> object:
     prom = mocker.MagicMock()
-    prom.get_http_error_rate.return_value = 5.0
-    prom.get_p99_latency_ms.return_value = 800.0
+    prom.get_frontend_http_error_rate.return_value = 5.0
+    prom.get_frontend_p99_latency_ms.return_value = 800.0
     prom.get_container_restart_delta.return_value = 0
     return prom
 
@@ -78,9 +78,7 @@ async def test_anomaly_report_contains_degraded_services(
 
 
 @pytest.mark.asyncio
-async def test_correlation_id_propagated(
-    bus: EventBus, mock_prometheus: object
-) -> None:
+async def test_correlation_id_propagated(bus: EventBus, mock_prometheus: object) -> None:
     agent = AnomalyDetectorAgent(bus=bus, prometheus=mock_prometheus)
     await agent.start()
 

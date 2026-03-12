@@ -14,6 +14,7 @@ from wardens.agents.red.container_kill import ContainerKillAgent
 from wardens.agents.red.network_chaos import NetworkChaosAgent
 from wardens.agents.red.resource import ResourceAgent
 from wardens.bus.event_bus import EventBus
+from wardens.bus.messages import AgentMessage, MessageType
 from wardens.clients.docker_client import DockerClient
 from wardens.clients.prometheus_client import PrometheusClient
 from wardens.clients.toxiproxy_client import ToxiproxyClient
@@ -55,6 +56,7 @@ def _setup_toxiproxy_proxies(toxiproxy: ToxiproxyClient) -> None:
 
     Args:
         toxiproxy: The Toxiproxy client to use for proxy creation.
+
     """
     for defn in PROXY_DEFINITIONS:
         try:
@@ -72,10 +74,11 @@ async def _run(config: Config) -> None:
 
     Args:
         config: Loaded application configuration.
+
     """
     docker = DockerClient(socket_url=config.docker_socket)
     toxiproxy = ToxiproxyClient(host=config.toxiproxy_host, port=config.toxiproxy_port)
-    prometheus = PrometheusClient(url=config.prometheus_url)
+    prometheus = PrometheusClient(url=config.prometheus_url, docker=docker)
     anthropic_client = anthropic.Anthropic(api_key=config.anthropic_api_key)
 
     _setup_toxiproxy_proxies(toxiproxy)
@@ -83,7 +86,15 @@ async def _run(config: Config) -> None:
     bus = EventBus()
 
     orchestrator = OrchestratorAgent(bus=bus, config=config, anthropic_client=anthropic_client)
-    dashboard = Dashboard(state=orchestrator.state)
+    dashboard = None if config.headless else Dashboard(state=orchestrator.state)
+
+    if dashboard is not None:
+
+        async def record_dashboard_event(message: AgentMessage) -> None:
+            dashboard.record_event(message)
+
+        for msg_type in MessageType:
+            bus.subscribe(msg_type, record_dashboard_event)
 
     agents = [
         NetworkChaosAgent(bus=bus, toxiproxy=toxiproxy),
@@ -100,14 +111,16 @@ async def _run(config: Config) -> None:
     for agent in agents:
         await agent.start()
 
-    dashboard.start()
+    if dashboard is not None:
+        dashboard.start()
 
     try:
         await orchestrator.run()
     finally:
         for agent in agents:
             await agent.stop()
-        dashboard.stop()
+        if dashboard is not None:
+            dashboard.stop()
         logger.info(
             "game_summary",
             total_red=orchestrator.state.total_red_score,

@@ -32,6 +32,7 @@ class EventBus:
         Args:
             message_type: The type of message this handler should receive.
             handler: An async callable that accepts an AgentMessage.
+
         """
         self._subscribers[message_type].append(handler)
         logger.debug(
@@ -52,6 +53,7 @@ class EventBus:
 
         Raises:
             Exception: If any subscriber handler raises an exception.
+
         """
         handlers = self._subscribers.get(message.type, [])
         logger.debug(

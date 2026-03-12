@@ -47,6 +47,7 @@ class RemediationAgent(BaseAgent):
             bus: Shared event bus.
             docker: Docker client for container lifecycle operations.
             toxiproxy: Toxiproxy client for clearing network faults.
+
         """
         super().__init__(self.AGENT_ID, bus)
         self._docker = docker
@@ -67,6 +68,7 @@ class RemediationAgent(BaseAgent):
 
         Args:
             message: ROOT_CAUSE_IDENTIFIED or REMEDIATION_PROPOSED message.
+
         """
         try:
             action = str(message.payload.get("recommended_remediation", "unknown"))
@@ -87,6 +89,7 @@ class RemediationAgent(BaseAgent):
             action: One of restart_container, remove_toxics, restore_resources, unknown.
             target: The service name or proxy name to remediate.
             correlation_id: Propagated correlation ID.
+
         """
         if action not in KNOWN_ACTIONS:
             self._log.warning("unknown_remediation_action", action=action, target=target)
@@ -104,10 +107,11 @@ class RemediationAgent(BaseAgent):
             if action == "restart_container":
                 self._docker.restart_container(target)
             elif action == "remove_toxics":
-                for proxy in PROXY_NAMES:
+                proxies = [target] if target in PROXY_NAMES else PROXY_NAMES
+                for proxy in proxies:
                     self._toxiproxy.remove_all_toxics(proxy)
             elif action == "restore_resources":
-                self._docker.restart_container(target)
+                self._docker.remove_container_resource_limits(target)
 
             self._log.info("remediation_applied", action=action, target=target)
             await self.publish(

@@ -23,6 +23,7 @@ class BaseAgent(ABC):
         Args:
             agent_id: Unique string identifier for this agent instance.
             bus: The shared event bus used for all inter-agent communication.
+
         """
         self.agent_id = agent_id
         self._bus = bus
@@ -41,6 +42,7 @@ class BaseAgent(ABC):
 
         Args:
             message: The message to dispatch to all relevant subscribers.
+
         """
         await self._bus.publish(message)
 
@@ -50,4 +52,5 @@ class BaseAgent(ABC):
 
         Args:
             message: The dispatched message from the event bus.
+
         """

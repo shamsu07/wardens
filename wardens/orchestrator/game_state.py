@@ -2,7 +2,7 @@
 
 from enum import IntEnum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class EscalationLevel(IntEnum):
@@ -20,6 +20,7 @@ class RoundResult(BaseModel):
     attack_vector: str
     detection_time_seconds: float | None
     remediation_time_seconds: float | None
+    breach_duration_seconds: float | None
     slo_breached: bool
     red_score: float
     blue_score: float
@@ -32,5 +33,5 @@ class GameState(BaseModel):
     escalation_level: EscalationLevel = EscalationLevel.ONE
     total_red_score: float = 0.0
     total_blue_score: float = 0.0
-    round_history: list[RoundResult] = []
-    active_attacks: list[str] = []
+    round_history: list[RoundResult] = Field(default_factory=list)
+    active_attacks: list[str] = Field(default_factory=list)

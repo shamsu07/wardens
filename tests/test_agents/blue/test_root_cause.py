@@ -56,7 +56,11 @@ async def test_root_cause_identified_published(
         AgentMessage(
             sender="anomaly_detector",
             type=MessageType.ANOMALY_DETECTED,
-            payload={"degraded_services": [], "analysis_window_start": "", "analysis_window_end": ""},
+            payload={
+                "degraded_services": [],
+                "analysis_window_start": "",
+                "analysis_window_end": "",
+            },
         )
     )
 

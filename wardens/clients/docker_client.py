@@ -1,5 +1,7 @@
 """Thin wrapper around the Docker SDK for container lifecycle operations."""
 
+import subprocess
+
 import docker
 import docker.models.containers
 import structlog
@@ -93,8 +95,8 @@ class DockerClient:
     def update_container_resources(
         self,
         name: str,
-        cpu_quota: int,
-        mem_limit: int,
+        cpu_quota: int | None = None,
+        mem_limit: int | None = None,
     ) -> None:
         """Update CPU and memory limits for a running container.
 
@@ -105,11 +107,14 @@ class DockerClient:
 
         """
         container = self.get_container(name)
-        container.update(
-            cpu_quota=cpu_quota,
-            mem_limit=mem_limit,
-            memswap_limit=mem_limit,
-        )
+        update_kwargs: dict[str, int] = {}
+        if cpu_quota is not None:
+            update_kwargs["cpu_quota"] = cpu_quota
+        if mem_limit is not None:
+            update_kwargs["mem_limit"] = mem_limit
+            update_kwargs["memswap_limit"] = mem_limit
+
+        container.update(**update_kwargs)
         logger.info(
             "container_resources_updated",
             container=name,
@@ -133,6 +138,64 @@ class DockerClient:
             "cpu_quota": int(host_config.get("CpuQuota", 0)),
             "mem_limit": int(host_config.get("Memory", 0)),
         }
+
+    def restore_container_resources(
+        self,
+        name: str,
+        cpu_quota: int,
+        mem_limit: int,
+    ) -> None:
+        """Restore a container's CPU and memory limits.
+
+        Args:
+            name: The container name or ID.
+            cpu_quota: CPU quota in microseconds per cpu_period.
+            mem_limit: Memory limit in bytes.
+
+        """
+        if mem_limit == 0:
+            self.remove_container_resource_limits(name)
+            if cpu_quota != 0:
+                self.update_container_resources(name, cpu_quota=cpu_quota)
+            return
+
+        self.update_container_resources(
+            name,
+            cpu_quota=cpu_quota,
+            mem_limit=mem_limit,
+        )
+
+    def remove_container_resource_limits(self, name: str) -> None:
+        """Remove CPU and memory limits from a compose-managed container.
+
+        Args:
+            name: The compose service name or container name.
+
+        """
+        container = self.get_container(name)
+        labels = container.labels or {}
+        service = labels.get("com.docker.compose.service")
+        project_name = labels.get("com.docker.compose.project")
+        working_dir = labels.get("com.docker.compose.project.working_dir")
+        config_files = labels.get("com.docker.compose.project.config_files")
+
+        if service and project_name and working_dir and config_files:
+            command = ["docker", "compose", "--project-name", project_name]
+            for config_file in config_files.split(","):
+                command.extend(["-f", config_file])
+            command.extend(["up", "-d", "--force-recreate", "--no-deps", service])
+            subprocess.run(  # noqa: S603
+                command,
+                check=True,
+                cwd=working_dir,
+                capture_output=True,
+                text=True,
+            )
+            logger.info("container_resource_limits_removed", container=name)
+            return
+
+        container.update(cpu_quota=0, mem_limit=0, memswap_limit=-1)
+        logger.info("container_resource_limits_removed_best_effort", container=name)
 
     def restart_container(self, name: str) -> None:
         """Restart a container.

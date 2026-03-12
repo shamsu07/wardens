@@ -9,9 +9,9 @@ services:
       - "80:8080"
     environment:
       - PORT=8080
-      - PRODUCT_CATALOG_SERVICE_ADDR=productcatalogservice:3550
+      - PRODUCT_CATALOG_SERVICE_ADDR=toxiproxy:8475
       - CURRENCY_SERVICE_ADDR=currencyservice:7000
-      - CART_SERVICE_ADDR=cartservice:7070
+      - CART_SERVICE_ADDR=toxiproxy:8476
       - RECOMMENDATION_SERVICE_ADDR=recommendationservice:8080
       - SHIPPING_SERVICE_ADDR=shippingservice:50051
       - CHECKOUT_SERVICE_ADDR=checkoutservice:5050
@@ -92,8 +92,8 @@ services:
       - PORT=5050
       - PRODUCT_CATALOG_SERVICE_ADDR=productcatalogservice:3550
       - SHIPPING_SERVICE_ADDR=shippingservice:50051
-      - PAYMENT_SERVICE_ADDR=paymentservice:50051
-      - EMAIL_SERVICE_ADDR=emailservice:8080
+      - PAYMENT_SERVICE_ADDR=toxiproxy:8477
+      - EMAIL_SERVICE_ADDR=toxiproxy:8478
       - CURRENCY_SERVICE_ADDR=currencyservice:7000
       - CART_SERVICE_ADDR=cartservice:7070
       - ENABLE_PROFILER=0
@@ -133,4 +133,15 @@ services:
     image: redis:alpine
     networks:
       - wardens-net
+    restart: unless-stopped
+
+  loadgenerator:
+    image: gcr.io/google-samples/microservices-demo/loadgenerator:v0.10.1
+    environment:
+      - FRONTEND_ADDR=frontend:8080
+      - USERS=10
+    networks:
+      - wardens-net
+    depends_on:
+      - frontend
     restart: unless-stopped

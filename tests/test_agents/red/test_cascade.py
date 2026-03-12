@@ -41,7 +41,11 @@ async def test_cascade_is_noop_at_escalation_level_1(
         AgentMessage(
             sender="orchestrator",
             type=MessageType.ROUND_START,
-            payload={"round_number": 1, "escalation_level": 1},
+            payload={
+                "round_number": 1,
+                "escalation_level": 1,
+                "attack_vector": "cascade",
+            },
         )
     )
 
@@ -67,7 +71,11 @@ async def test_cascade_attack_at_escalation_level_2(
         AgentMessage(
             sender="orchestrator",
             type=MessageType.ROUND_START,
-            payload={"round_number": 1, "escalation_level": 2},
+            payload={
+                "round_number": 1,
+                "escalation_level": 2,
+                "attack_vector": "cascade",
+            },
         )
     )
 
@@ -87,7 +95,11 @@ async def test_cleanup_on_round_end(
         AgentMessage(
             sender="orchestrator",
             type=MessageType.ROUND_START,
-            payload={"round_number": 1, "escalation_level": 2},
+            payload={
+                "round_number": 1,
+                "escalation_level": 2,
+                "attack_vector": "cascade",
+            },
         )
     )
 

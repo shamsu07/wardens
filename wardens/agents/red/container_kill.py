@@ -12,9 +12,7 @@ from wardens.clients.docker_client import DockerClient
 
 logger = structlog.get_logger(__name__)
 
-PROTECTED_CONTAINERS: frozenset[str] = frozenset(
-    {"prometheus", "toxiproxy", "cadvisor", "grafana"}
-)
+PROTECTED_CONTAINERS: frozenset[str] = frozenset({"prometheus", "toxiproxy", "cadvisor", "grafana"})
 
 TARGET_SERVICES_BY_LEVEL: dict[int, list[str]] = {
     1: ["recommendationservice"],
@@ -39,6 +37,7 @@ class ContainerKillAgent(BaseAgent):
     """
 
     AGENT_ID: ClassVar[str] = "container_kill"
+    ATTACK_VECTOR: ClassVar[str] = "container_kill"
 
     def __init__(self, bus: EventBus, docker: DockerClient) -> None:
         """Initialise the ContainerKillAgent.
@@ -46,10 +45,12 @@ class ContainerKillAgent(BaseAgent):
         Args:
             bus: Shared event bus.
             docker: Docker client for container lifecycle control.
+
         """
         super().__init__(self.AGENT_ID, bus)
         self._docker = docker
         self._killed: dict[str, str] = {}
+        self._preferred_target_service: str | None = None
 
     async def start(self) -> None:
         """Start the agent and register event subscriptions."""
@@ -68,6 +69,7 @@ class ContainerKillAgent(BaseAgent):
 
         Args:
             message: The dispatched message.
+
         """
         try:
             if message.type == MessageType.ROUND_START:
@@ -84,9 +86,21 @@ class ContainerKillAgent(BaseAgent):
 
         Args:
             message: ROUND_START message carrying escalation level.
+
         """
+        attack_vector = str(message.payload.get("attack_vector", ""))
+        if attack_vector != self.ATTACK_VECTOR:
+            self._log.debug("round_skipped_unselected", selected_vector=attack_vector)
+            return
+
         escalation_level = int(message.payload.get("escalation_level", 1))
-        candidates = TARGET_SERVICES_BY_LEVEL.get(escalation_level, TARGET_SERVICES_BY_LEVEL[1])
+        target_service = str(
+            message.payload.get(
+                "target_service",
+                self._preferred_target_service or "",
+            )
+        )
+        candidates = self._resolve_targets(escalation_level, target_service)
         targets = [c for c in candidates if c not in PROTECTED_CONTAINERS]
         correlation_id = str(uuid.uuid4())
 
@@ -121,10 +135,18 @@ class ContainerKillAgent(BaseAgent):
 
         Args:
             message: STRATEGY_MUTATE message with new parameters.
+
         """
+        recommended_vector = str(message.payload.get("recommended_vector", ""))
+        if recommended_vector != self.ATTACK_VECTOR:
+            return
+
+        target_service = str(message.payload.get("target_service", ""))
+        self._preferred_target_service = target_service
         self._log.info(
             "strategy_mutation_received",
-            recommended_vector=message.payload.get("recommended_vector"),
+            recommended_vector=recommended_vector,
+            target_service=target_service,
         )
 
     async def _restore_containers(self) -> None:
@@ -139,3 +161,18 @@ class ContainerKillAgent(BaseAgent):
             except Exception:
                 self._log.exception("restore_failed", service=service)
         self._killed.clear()
+
+    def _resolve_targets(self, escalation_level: int, target_service: str) -> list[str]:
+        """Resolve which services to pause for the selected round."""
+        targets: list[str] = []
+        if target_service and target_service not in PROTECTED_CONTAINERS:
+            targets.append(target_service)
+
+        for service in TARGET_SERVICES_BY_LEVEL.get(escalation_level, TARGET_SERVICES_BY_LEVEL[1]):
+            if service not in targets:
+                targets.append(service)
+
+        max_targets = len(
+            TARGET_SERVICES_BY_LEVEL.get(escalation_level, TARGET_SERVICES_BY_LEVEL[1])
+        )
+        return targets[:max_targets]

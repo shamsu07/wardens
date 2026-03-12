@@ -24,9 +24,7 @@ def mock_docker(mocker: MockerFixture) -> object:
 
 
 @pytest.mark.asyncio
-async def test_attack_initiated_on_round_start(
-    bus: EventBus, mock_docker: object
-) -> None:
+async def test_attack_initiated_on_round_start(bus: EventBus, mock_docker: object) -> None:
     agent = ResourceAgent(bus=bus, docker=mock_docker)
     await agent.start()
 
@@ -40,7 +38,11 @@ async def test_attack_initiated_on_round_start(
     round_start = AgentMessage(
         sender="orchestrator",
         type=MessageType.ROUND_START,
-        payload={"round_number": 1, "escalation_level": 1},
+        payload={
+            "round_number": 1,
+            "escalation_level": 1,
+            "attack_vector": "resource_starvation",
+        },
     )
     await bus.publish(round_start)
 
@@ -48,9 +50,7 @@ async def test_attack_initiated_on_round_start(
 
 
 @pytest.mark.asyncio
-async def test_cleanup_called_on_round_end(
-    bus: EventBus, mock_docker: object
-) -> None:
+async def test_cleanup_called_on_round_end(bus: EventBus, mock_docker: object) -> None:
     agent = ResourceAgent(bus=bus, docker=mock_docker)
     await agent.start()
 
@@ -58,7 +58,11 @@ async def test_cleanup_called_on_round_end(
         AgentMessage(
             sender="orchestrator",
             type=MessageType.ROUND_START,
-            payload={"round_number": 1, "escalation_level": 1},
+            payload={
+                "round_number": 1,
+                "escalation_level": 1,
+                "attack_vector": "resource_starvation",
+            },
         )
     )
     assert len(agent._original_limits) > 0
@@ -74,7 +78,28 @@ async def test_cleanup_called_on_round_end(
 
 
 @pytest.mark.asyncio
-async def test_original_limits_saved_before_starvation(
+async def test_original_limits_saved_before_starvation(bus: EventBus, mock_docker: object) -> None:
+    agent = ResourceAgent(bus=bus, docker=mock_docker)
+    await agent.start()
+
+    await bus.publish(
+        AgentMessage(
+            sender="orchestrator",
+            type=MessageType.ROUND_START,
+            payload={
+                "round_number": 1,
+                "escalation_level": 1,
+                "attack_vector": "resource_starvation",
+            },
+        )
+    )
+
+    assert "productcatalogservice" in agent._original_limits
+    assert agent._original_limits["productcatalogservice"]["cpu_quota"] == 100000
+
+
+@pytest.mark.asyncio
+async def test_strategy_mutation_retargets_resource_attack(
     bus: EventBus, mock_docker: object
 ) -> None:
     agent = ResourceAgent(bus=bus, docker=mock_docker)
@@ -83,10 +108,23 @@ async def test_original_limits_saved_before_starvation(
     await bus.publish(
         AgentMessage(
             sender="orchestrator",
+            type=MessageType.STRATEGY_MUTATE,
+            payload={
+                "recommended_vector": "resource_starvation",
+                "target_service": "cartservice",
+            },
+        )
+    )
+    await bus.publish(
+        AgentMessage(
+            sender="orchestrator",
             type=MessageType.ROUND_START,
-            payload={"round_number": 1, "escalation_level": 1},
+            payload={
+                "round_number": 1,
+                "escalation_level": 1,
+                "attack_vector": "resource_starvation",
+            },
         )
     )
 
-    assert "productcatalogservice" in agent._original_limits
-    assert agent._original_limits["productcatalogservice"]["cpu_quota"] == 100000
+    mock_docker.get_container_resource_limits.assert_called_with("cartservice")

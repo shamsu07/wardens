@@ -18,10 +18,25 @@ PROXY_TARGETS_BY_LEVEL: dict[int, list[str]] = {
     3: ["frontend_productcatalog", "frontend_cart", "checkout_payment", "checkout_email"],
 }
 
-DEFAULT_LATENCY_MS: int = 300
+LATENCY_MS_BY_LEVEL: dict[int, int] = {
+    1: 300,
+    2: 600,
+    3: 900,
+}
+DEFAULT_LATENCY_MS: int = LATENCY_MS_BY_LEVEL[1]
 DEFAULT_JITTER_MS: int = 50
-DEFAULT_LOSS_PERCENT: float = 10.0
-DEFAULT_BANDWIDTH_RATE: int = 100
+BANDWIDTH_RATE_BY_LEVEL: dict[int, int] = {
+    1: 100,
+    2: 50,
+    3: 25,
+}
+DEFAULT_BANDWIDTH_RATE: int = BANDWIDTH_RATE_BY_LEVEL[1]
+PROXY_BY_SERVICE: dict[str, str] = {
+    "productcatalogservice": "frontend_productcatalog",
+    "cartservice": "frontend_cart",
+    "paymentservice": "checkout_payment",
+    "emailservice": "checkout_email",
+}
 
 
 class NetworkChaosAgent(BaseAgent):
@@ -34,6 +49,7 @@ class NetworkChaosAgent(BaseAgent):
     """
 
     AGENT_ID: ClassVar[str] = "network_chaos"
+    ATTACK_VECTOR: ClassVar[str] = "network_chaos"
 
     def __init__(self, bus: EventBus, toxiproxy: ToxiproxyClient) -> None:
         """Initialise the NetworkChaosAgent.
@@ -41,10 +57,12 @@ class NetworkChaosAgent(BaseAgent):
         Args:
             bus: Shared event bus.
             toxiproxy: Toxiproxy client for injecting network faults.
+
         """
         super().__init__(self.AGENT_ID, bus)
         self._toxiproxy = toxiproxy
         self._active_proxies: list[str] = []
+        self._preferred_target_service: str | None = None
         self._running = False
 
     async def start(self) -> None:
@@ -66,6 +84,7 @@ class NetworkChaosAgent(BaseAgent):
 
         Args:
             message: The dispatched message.
+
         """
         try:
             if message.type == MessageType.ROUND_START:
@@ -82,13 +101,30 @@ class NetworkChaosAgent(BaseAgent):
 
         Args:
             message: ROUND_START message carrying escalation level and config.
+
         """
+        attack_vector = str(message.payload.get("attack_vector", ""))
+        if attack_vector != self.ATTACK_VECTOR:
+            self._log.debug("round_skipped_unselected", selected_vector=attack_vector)
+            return
+
         escalation_level = int(message.payload.get("escalation_level", 1))
-        latency_ms = int(message.payload.get("latency_ms", DEFAULT_LATENCY_MS))
-        loss_percent = float(message.payload.get("loss_percent", DEFAULT_LOSS_PERCENT))
+        target_service = str(
+            message.payload.get(
+                "target_service",
+                self._preferred_target_service or "",
+            )
+        )
+        latency_ms = int(
+            message.payload.get(
+                "latency_ms",
+                LATENCY_MS_BY_LEVEL.get(escalation_level, DEFAULT_LATENCY_MS),
+            )
+        )
+        bandwidth_rate = BANDWIDTH_RATE_BY_LEVEL.get(escalation_level, DEFAULT_BANDWIDTH_RATE)
         correlation_id = str(uuid.uuid4())
 
-        targets = PROXY_TARGETS_BY_LEVEL.get(escalation_level, PROXY_TARGETS_BY_LEVEL[1])
+        targets = self._resolve_targets(escalation_level, target_service)
 
         await self.publish(
             AgentMessage(
@@ -114,14 +150,15 @@ class NetworkChaosAgent(BaseAgent):
                 self._toxiproxy.add_toxic(
                     proxy_name,
                     "bandwidth",
-                    rate=DEFAULT_BANDWIDTH_RATE,
+                    rate=bandwidth_rate,
                 )
                 self._active_proxies.append(proxy_name)
                 self._log.info(
                     "network_chaos_injected",
                     proxy=proxy_name,
                     latency_ms=latency_ms,
-                    loss_percent=loss_percent,
+                    bandwidth_rate=bandwidth_rate,
+                    target_service=target_service or None,
                 )
             except Exception:
                 self._log.exception("toxic_injection_failed", proxy=proxy_name)
@@ -143,10 +180,18 @@ class NetworkChaosAgent(BaseAgent):
 
         Args:
             message: STRATEGY_MUTATE message with new parameters.
+
         """
+        recommended_vector = str(message.payload.get("recommended_vector", ""))
+        if recommended_vector != self.ATTACK_VECTOR:
+            return
+
+        target_service = str(message.payload.get("target_service", ""))
+        self._preferred_target_service = target_service
         self._log.info(
             "strategy_mutation_received",
-            recommended_vector=message.payload.get("recommended_vector"),
+            recommended_vector=recommended_vector,
+            target_service=target_service,
         )
 
     async def _cleanup_toxics(self) -> None:
@@ -158,3 +203,17 @@ class NetworkChaosAgent(BaseAgent):
                 self._log.exception("cleanup_failed", proxy=proxy_name)
         self._active_proxies.clear()
         self._log.info("network_chaos_cleaned_up")
+
+    def _resolve_targets(self, escalation_level: int, target_service: str) -> list[str]:
+        """Resolve which proxies to degrade for the selected round."""
+        targets: list[str] = []
+        targeted_proxy = PROXY_BY_SERVICE.get(target_service)
+        if targeted_proxy:
+            targets.append(targeted_proxy)
+
+        for proxy_name in PROXY_TARGETS_BY_LEVEL.get(escalation_level, PROXY_TARGETS_BY_LEVEL[1]):
+            if proxy_name not in targets:
+                targets.append(proxy_name)
+
+        max_targets = len(PROXY_TARGETS_BY_LEVEL.get(escalation_level, PROXY_TARGETS_BY_LEVEL[1]))
+        return targets[:max_targets]

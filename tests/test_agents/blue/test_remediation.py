@@ -88,7 +88,7 @@ async def test_remediation_failed_on_unknown_action(
 
 @pytest.mark.asyncio
 async def test_remove_toxics_clears_all_proxies(
-    bus: EventBus, mock_docker: object, mock_toxiproxy: object, mocker: MockerFixture
+    bus: EventBus, mock_docker: object, mock_toxiproxy: object
 ) -> None:
     agent = RemediationAgent(bus=bus, docker=mock_docker, toxiproxy=mock_toxiproxy)
     await agent.start()
@@ -108,3 +108,27 @@ async def test_remove_toxics_clears_all_proxies(
     )
 
     mock_toxiproxy.remove_all_toxics.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_restore_resources_removes_limits(
+    bus: EventBus, mock_docker: object, mock_toxiproxy: object
+) -> None:
+    agent = RemediationAgent(bus=bus, docker=mock_docker, toxiproxy=mock_toxiproxy)
+    await agent.start()
+
+    await bus.publish(
+        AgentMessage(
+            sender="root_cause",
+            type=MessageType.ROOT_CAUSE_IDENTIFIED,
+            payload={
+                "recommended_remediation": "restore_resources",
+                "remediation_target": "productcatalogservice",
+                "suspected_vector": "resource_starvation",
+                "affected_service_chain": [],
+                "confidence": 0.8,
+            },
+        )
+    )
+
+    mock_docker.remove_container_resource_limits.assert_called_once_with("productcatalogservice")

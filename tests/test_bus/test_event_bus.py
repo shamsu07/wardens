@@ -29,10 +29,10 @@ async def test_subscribe_and_publish_delivers_message(mock_bus: EventBus) -> Non
 async def test_multiple_subscribers_all_called(mock_bus: EventBus) -> None:
     calls: list[str] = []
 
-    async def handler_a(msg: AgentMessage) -> None:
+    async def handler_a(_msg: AgentMessage) -> None:
         calls.append("a")
 
-    async def handler_b(msg: AgentMessage) -> None:
+    async def handler_b(_msg: AgentMessage) -> None:
         calls.append("b")
 
     message = AgentMessage(

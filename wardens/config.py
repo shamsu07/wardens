@@ -36,6 +36,14 @@ class Config(BaseSettings):
         default=10,
         description="Total number of game rounds to run",
     )
+    round_duration_seconds: float = Field(
+        default=30.0,
+        description="How long each attack round runs before cleanup begins",
+    )
+    post_round_observation_seconds: float = Field(
+        default=5.0,
+        description="How long to observe recovery after round cleanup before scoring",
+    )
     poll_interval_seconds: float = Field(
         default=2.0,
         description="Sentinel polling interval in seconds",
@@ -51,4 +59,16 @@ class Config(BaseSettings):
     log_level: str = Field(
         default="INFO",
         description="Logging level: DEBUG | INFO | WARNING | ERROR",
+    )
+    headless: bool = Field(
+        default=False,
+        description="Disable the Rich dashboard for non-interactive runs",
+    )
+    initial_attack_vector: str = Field(
+        default="network_chaos",
+        description="Attack vector to use for the first round",
+    )
+    initial_target_service: str = Field(
+        default="productcatalogservice",
+        description="Target service to use for the first round",
     )

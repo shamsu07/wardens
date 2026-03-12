@@ -1,7 +1,5 @@
 """Unit tests for the GameState model."""
 
-import pytest
-
 from wardens.orchestrator.game_state import EscalationLevel, GameState, RoundResult
 
 
@@ -11,6 +9,7 @@ def _make_result(round_number: int, red: float, blue: float) -> RoundResult:
         attack_vector="network_chaos",
         detection_time_seconds=15.0,
         remediation_time_seconds=30.0,
+        breach_duration_seconds=45.0,
         slo_breached=True,
         red_score=red,
         blue_score=blue,

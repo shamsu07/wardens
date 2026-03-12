@@ -12,6 +12,16 @@ services:
       - wardens-net
     restart: unless-stopped
 
+  blackbox:
+    image: prom/blackbox-exporter:latest
+    command:
+      - "--config.file=/etc/blackbox_exporter/config.yml"
+    volumes:
+      - ./infra/blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    networks:
+      - wardens-net
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:latest
     ports:

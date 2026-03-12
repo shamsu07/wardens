@@ -18,6 +18,10 @@ def sample_message() -> AgentMessage:
     return AgentMessage(
         sender="test_agent",
         type=MessageType.ROUND_START,
-        payload={"round_number": 1, "escalation_level": 1},
+        payload={
+            "round_number": 1,
+            "escalation_level": 1,
+            "attack_vector": "network_chaos",
+        },
         correlation_id="test-correlation-id",
     )

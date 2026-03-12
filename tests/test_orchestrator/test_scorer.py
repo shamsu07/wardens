@@ -1,7 +1,5 @@
 """Unit tests for the Scorer."""
 
-import pytest
-
 from wardens.orchestrator.game_state import RoundResult
 from wardens.orchestrator.scorer import Scorer
 
@@ -12,6 +10,7 @@ def _make_result(**kwargs: object) -> RoundResult:
         "attack_vector": "network_chaos",
         "detection_time_seconds": None,
         "remediation_time_seconds": None,
+        "breach_duration_seconds": None,
         "slo_breached": False,
         "red_score": 0.0,
         "blue_score": 0.0,
@@ -57,7 +56,7 @@ def test_red_scores_for_long_slo_breach() -> None:
     scorer = Scorer()
     result = _make_result(
         detection_time_seconds=10.0,
-        remediation_time_seconds=200.0,
+        breach_duration_seconds=200.0,
         slo_breached=True,
     )
     scored = scorer.score_round(result)
