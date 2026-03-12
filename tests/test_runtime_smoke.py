@@ -78,16 +78,18 @@ def _prometheus_query(query: str) -> dict[str, object]:
     return json.loads(response.stdout)
 
 
-def _wait_for_probe_data(timeout_seconds: float = 60.0) -> None:
-    """Wait until Prometheus has frontend probe data."""
+def _wait_for_probe_success(timeout_seconds: float = 60.0) -> None:
+    """Wait until Prometheus observes a healthy frontend probe."""
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         result = _prometheus_query('probe_success{job="frontend_probe",target_service="frontend"}')
         data = result.get("data", {})
         if isinstance(data, dict) and data.get("result"):
-            return
+            value = data["result"][0].get("value", [None, "0"])
+            if str(value[1]) == "1":
+                return
         time.sleep(2.0)
-    raise AssertionError("Prometheus never exposed frontend probe data")
+    raise AssertionError("Prometheus never observed a healthy frontend probe")
 
 
 def _fake_anthropic_client() -> object:
@@ -115,7 +117,7 @@ async def test_runtime_smoke_headless_restores_resources(monkeypatch: pytest.Mon
         pytest.skip("set WARDENS_RUN_RUNTIME_SMOKE=1 to run the Docker smoke test")
 
     _ensure_runtime_stack()
-    _wait_for_probe_data()
+    _wait_for_probe_success()
 
     class _UnexpectedDashboard:
         def __init__(self, *_args: object, **_kwargs: object) -> None:
@@ -149,4 +151,6 @@ async def test_runtime_smoke_headless_restores_resources(monkeypatch: pytest.Mon
     )
     probe_data = probe_result.get("data", {})
     assert isinstance(probe_data, dict)
-    assert probe_data.get("result")
+    result = probe_data.get("result")
+    assert result
+    assert str(result[0]["value"][1]) == "1"

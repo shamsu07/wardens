@@ -1,13 +1,20 @@
 networks:
   wardens-net:
-    driver: bridge
+    external: true
 
 services:
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:latest
+    command:
+      - "-host=0.0.0.0"
+      - "-config=/etc/toxiproxy/config.json"
+      - "-proxy-metrics=true"
+      - "-runtime-metrics=true"
     ports:
       - "8474:8474"
       - "8475-8490:8475-8490"
+    volumes:
+      - ./infra/toxiproxy/config.json:/etc/toxiproxy/config.json:ro
     networks:
       - wardens-net
     restart: unless-stopped
