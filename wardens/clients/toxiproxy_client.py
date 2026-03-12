@@ -22,9 +22,10 @@ class ToxiproxyClient:
         Args:
             host: Toxiproxy API host.
             port: Toxiproxy API port.
+
         """
         self._client = Toxiproxy()
-        self._client.update_api_consumer(f"http://{host}:{port}")
+        self._client.update_api_consumer(host, port)
 
     def create_proxy(self, name: str, listen: str, upstream: str) -> Proxy:
         """Create a new Toxiproxy proxy.
@@ -36,6 +37,7 @@ class ToxiproxyClient:
 
         Returns:
             The created proxy object.
+
         """
         proxy: Proxy = self._client.create(name=name, listen=listen, upstream=upstream)
         logger.info("proxy_created", name=name, listen=listen, upstream=upstream)
@@ -49,6 +51,7 @@ class ToxiproxyClient:
 
         Returns:
             The proxy object.
+
         """
         proxy: Proxy = self._client.get_proxy(name)
         return proxy
@@ -57,7 +60,7 @@ class ToxiproxyClient:
         self,
         proxy_name: str,
         toxic_type: str,
-        **kwargs: Any,  # noqa: ANN401
+        **kwargs: Any,
     ) -> None:
         """Add a toxic to an existing proxy.
 
@@ -65,6 +68,7 @@ class ToxiproxyClient:
             proxy_name: The name of the proxy to add the toxic to.
             toxic_type: The toxic type, e.g. latency, bandwidth, slow_close.
             **kwargs: Toxic-type-specific attributes (e.g. latency=200, jitter=50).
+
         """
         proxy = self.get_proxy(proxy_name)
         proxy.add_toxic(type=toxic_type, attributes=kwargs)
@@ -80,10 +84,11 @@ class ToxiproxyClient:
 
         Args:
             proxy_name: The name of the proxy to clean.
+
         """
         proxy = self.get_proxy(proxy_name)
-        for toxic in proxy.toxics():
-            toxic.destroy()
+        for toxic_name in proxy.toxics():
+            proxy.destroy_toxic(toxic_name)
         logger.info("all_toxics_removed", proxy=proxy_name)
 
     def reset_proxy(self, proxy_name: str) -> None:
@@ -91,6 +96,7 @@ class ToxiproxyClient:
 
         Args:
             proxy_name: The name of the proxy to reset.
+
         """
         self.remove_all_toxics(proxy_name)
         logger.info("proxy_reset", proxy=proxy_name)

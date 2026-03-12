@@ -3,6 +3,7 @@
 import docker
 import docker.models.containers
 import structlog
+from docker.errors import NotFound
 
 logger = structlog.get_logger(__name__)
 
@@ -19,6 +20,7 @@ class DockerClient:
 
         Args:
             socket_url: Docker socket URL, e.g. unix:///var/run/docker.sock.
+
         """
         self._client = docker.DockerClient(base_url=socket_url)
 
@@ -30,14 +32,26 @@ class DockerClient:
 
         Returns:
             The Docker container object.
+
         """
-        return self._client.containers.get(name)  # type: ignore[return-value]
+        try:
+            return self._client.containers.get(name)  # type: ignore[return-value]
+        except NotFound:
+            # Compose-managed containers are often named "<project>-<service>-1".
+            matches = self._client.containers.list(
+                all=True,
+                filters={"label": f"com.docker.compose.service={name}"},
+            )
+            if matches:
+                return matches[0]  # type: ignore[return-value]
+            raise
 
     def stop_container(self, name: str) -> None:
         """Stop a running container.
 
         Args:
             name: The container name or ID.
+
         """
         container = self.get_container(name)
         container.stop()
@@ -48,6 +62,7 @@ class DockerClient:
 
         Args:
             name: The container name or ID.
+
         """
         container = self.get_container(name)
         container.start()
@@ -58,6 +73,7 @@ class DockerClient:
 
         Args:
             name: The container name or ID.
+
         """
         container = self.get_container(name)
         container.pause()
@@ -68,6 +84,7 @@ class DockerClient:
 
         Args:
             name: The container name or ID.
+
         """
         container = self.get_container(name)
         container.unpause()
@@ -85,9 +102,14 @@ class DockerClient:
             name: The container name or ID.
             cpu_quota: CPU quota in microseconds per cpu_period (100000 = 1 core).
             mem_limit: Memory limit in bytes.
+
         """
         container = self.get_container(name)
-        container.update(cpu_quota=cpu_quota, mem_limit=mem_limit)
+        container.update(
+            cpu_quota=cpu_quota,
+            mem_limit=mem_limit,
+            memswap_limit=mem_limit,
+        )
         logger.info(
             "container_resources_updated",
             container=name,
@@ -103,6 +125,7 @@ class DockerClient:
 
         Returns:
             A dict with keys ``cpu_quota`` and ``mem_limit``.
+
         """
         container = self.get_container(name)
         host_config: dict[str, object] = container.attrs["HostConfig"]
@@ -116,6 +139,7 @@ class DockerClient:
 
         Args:
             name: The container name or ID.
+
         """
         container = self.get_container(name)
         container.restart()

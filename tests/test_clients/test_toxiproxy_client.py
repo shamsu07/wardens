@@ -48,14 +48,16 @@ def test_add_toxic_calls_proxy(client: ToxiproxyClient, mock_sdk: object) -> Non
 def test_remove_all_toxics_destroys_each(
     client: ToxiproxyClient, mock_sdk: object, mocker: MockerFixture
 ) -> None:
-    toxic1 = mocker.MagicMock()
-    toxic2 = mocker.MagicMock()
-    mock_sdk.get_proxy.return_value.toxics.return_value = [toxic1, toxic2]
+    proxy = mock_sdk.get_proxy.return_value
+    proxy.toxics.return_value = {
+        "latency_downstream": mocker.MagicMock(),
+        "bandwidth_downstream": mocker.MagicMock(),
+    }
 
     client.remove_all_toxics("my_proxy")
 
-    toxic1.destroy.assert_called_once()
-    toxic2.destroy.assert_called_once()
+    proxy.destroy_toxic.assert_any_call("latency_downstream")
+    proxy.destroy_toxic.assert_any_call("bandwidth_downstream")
 
 
 def test_reset_proxy_removes_all_toxics(

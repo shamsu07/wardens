@@ -17,6 +17,7 @@ def configure_logging(log_level: str = "INFO") -> None:
 
     Args:
         log_level: One of DEBUG, INFO, WARNING, ERROR. Case-insensitive.
+
     """
     level = getattr(logging, log_level.upper(), logging.INFO)
     is_debug = log_level.upper() == "DEBUG"
@@ -41,7 +42,7 @@ def configure_logging(log_level: str = "INFO") -> None:
         ],
         wrapper_class=structlog.make_filtering_bound_logger(level),
         context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
+        logger_factory=structlog.stdlib.LoggerFactory(),
         cache_logger_on_first_use=True,
     )
 

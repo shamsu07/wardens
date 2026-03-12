@@ -1,5 +1,6 @@
 """Unit tests for the DockerClient wrapper."""
 
+from docker.errors import NotFound
 import pytest
 from pytest_mock import MockerFixture
 
@@ -29,6 +30,24 @@ def client(mock_sdk: object, mocker: MockerFixture) -> DockerClient:
 def test_get_container_calls_sdk(client: DockerClient, mock_sdk: object) -> None:
     client.get_container("myservice")
     mock_sdk.containers.get.assert_called_once_with("myservice")
+
+
+def test_get_container_falls_back_to_compose_service_label(
+    client: DockerClient,
+    mock_sdk: object,
+) -> None:
+    container = mock_sdk.containers.get.return_value
+    mock_sdk.containers.get.side_effect = NotFound("not found")
+    mock_sdk.containers.list.return_value = [container]
+
+    resolved = client.get_container("myservice")
+
+    assert resolved is container
+    mock_sdk.containers.get.assert_called_once_with("myservice")
+    mock_sdk.containers.list.assert_called_once_with(
+        all=True,
+        filters={"label": "com.docker.compose.service=myservice"},
+    )
 
 
 def test_stop_container_calls_sdk(client: DockerClient, mock_sdk: object) -> None:
@@ -62,6 +81,7 @@ def test_update_container_resources_calls_sdk(client: DockerClient, mock_sdk: ob
     mock_sdk.containers.get.return_value.update.assert_called_once_with(
         cpu_quota=50000,
         mem_limit=134217728,
+        memswap_limit=134217728,
     )
 
 
