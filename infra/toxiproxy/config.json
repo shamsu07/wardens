@@ -1,0 +1,26 @@
+[
+  {
+    "name": "frontend_productcatalog",
+    "listen": "0.0.0.0:8475",
+    "upstream": "productcatalogservice:3550",
+    "enabled": true
+  },
+  {
+    "name": "frontend_cart",
+    "listen": "0.0.0.0:8476",
+    "upstream": "cartservice:7070",
+    "enabled": true
+  },
+  {
+    "name": "checkout_payment",
+    "listen": "0.0.0.0:8477",
+    "upstream": "paymentservice:50051",
+    "enabled": true
+  },
+  {
+    "name": "checkout_email",
+    "listen": "0.0.0.0:8478",
+    "upstream": "emailservice:8080",
+    "enabled": true
+  }
+]
