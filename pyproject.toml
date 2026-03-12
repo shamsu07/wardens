@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wardens"
+version = "0.1.0"
+description = "Autonomous chaos engineering platform with adversarial multi-agent game loop"
+requires-python = ">=3.13"
+dependencies = [
+    "anthropic",
+    "docker",
+    "toxiproxy-python",
+    "prometheus-api-client",
+    "pydantic>=2",
+    "pydantic-settings",
+    "rich",
+    "structlog",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-mock",
+    "pytest-cov",
+    "pre-commit",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "ANN101",  # missing type annotation for self
+    "ANN102",  # missing type annotation for cls
+    "D203",    # one-blank-line-before-class (conflicts with D211)
+    "D212",    # multi-line-summary-first-line (conflicts with D213)
+    "COM812",  # trailing comma missing (conflicts with formatter)
+    "ISC001",  # implicit string concatenation (conflicts with formatter)
+    "ERA001",  # commented-out code
+    "FBT001",  # boolean positional arg in function definition
+    "FBT002",  # boolean default value in function definition
+    "S101",    # use of assert (allow in tests and type narrowing)
+    "D100",    # missing docstring in public module
+    "D104",    # missing docstring in public package
+    "TRY003",  # avoid long messages in raise
+    "EM101",   # exception string literal
+    "EM102",   # exception f-string
+    "G004",    # logging f-string
+    "ANN401",  # dynamically typed expressions (Any)
+    "PLR0913", # too many arguments
+    "RUF012",  # mutable class attributes
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "ANN", "D", "PLR2004", "SLF001"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["wardens"]
