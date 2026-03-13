@@ -3,24 +3,16 @@
 import uuid
 from typing import ClassVar
 
-import structlog
-
-from wardens.agents.base import BaseAgent
+from wardens.agents.red.common import StrategyAwareRedAgent
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 from wardens.clients.docker_client import DockerClient
 from wardens.clients.toxiproxy_client import ToxiproxyClient
-
-logger = structlog.get_logger(__name__)
+from wardens.topology import toxiproxy_proxy_by_upstream_service
 
 UPSTREAM_PROXY: str = "frontend_productcatalog"
 DOWNSTREAM_SERVICE: str = "currencyservice"
-UPSTREAM_PROXY_BY_SERVICE: dict[str, str] = {
-    "productcatalogservice": "frontend_productcatalog",
-    "cartservice": "frontend_cart",
-    "paymentservice": "checkout_payment",
-    "emailservice": "checkout_email",
-}
+UPSTREAM_PROXY_BY_SERVICE: dict[str, str] = toxiproxy_proxy_by_upstream_service()
 
 MIN_ESCALATION_LEVEL: int = 2
 
@@ -28,7 +20,7 @@ DEFAULT_LATENCY_MS: int = 500
 DEFAULT_BANDWIDTH_RATE: int = 50
 
 
-class CascadeAgent(BaseAgent):
+class CascadeAgent(StrategyAwareRedAgent):
     """Red-team agent that combines network chaos and container kill in sequence.
 
     Degrades an upstream service via Toxiproxy first, then kills a downstream
@@ -58,13 +50,10 @@ class CascadeAgent(BaseAgent):
         self._docker = docker
         self._active_proxy: str | None = None
         self._paused_service: str | None = None
-        self._preferred_target_service: str | None = None
 
     async def start(self) -> None:
         """Start the agent and register event subscriptions."""
-        self._bus.subscribe(MessageType.ROUND_START, self.handle)
-        self._bus.subscribe(MessageType.ROUND_END, self.handle)
-        self._bus.subscribe(MessageType.STRATEGY_MUTATE, self.handle)
+        self.subscribe_round_lifecycle()
         self._log.info("agent_started")
 
     async def stop(self) -> None:
@@ -99,22 +88,16 @@ class CascadeAgent(BaseAgent):
             message: ROUND_START message carrying escalation level.
 
         """
-        attack_vector = str(message.payload.get("attack_vector", ""))
-        if attack_vector != self.ATTACK_VECTOR:
-            self._log.debug("round_skipped_unselected", selected_vector=attack_vector)
+        selection = self.selected_round(message, default_target_service=DOWNSTREAM_SERVICE)
+        if selection is None:
             return
 
-        escalation_level = int(message.payload.get("escalation_level", 1))
+        escalation_level = selection.escalation_level
         if escalation_level < MIN_ESCALATION_LEVEL:
             self._log.info("cascade_skipped_low_escalation", escalation_level=escalation_level)
             return
 
-        target_service = str(
-            message.payload.get(
-                "target_service",
-                self._preferred_target_service or DOWNSTREAM_SERVICE,
-            )
-        )
+        target_service = selection.target_service
         upstream_proxy = UPSTREAM_PROXY_BY_SERVICE.get(target_service, UPSTREAM_PROXY)
         downstream_service = target_service or DOWNSTREAM_SERVICE
 
@@ -173,17 +156,7 @@ class CascadeAgent(BaseAgent):
 
     async def _on_strategy_mutate(self, message: AgentMessage) -> None:
         """Cache the preferred cascade target chosen by the orchestrator."""
-        recommended_vector = str(message.payload.get("recommended_vector", ""))
-        if recommended_vector != self.ATTACK_VECTOR:
-            return
-
-        target_service = str(message.payload.get("target_service", ""))
-        self._preferred_target_service = target_service
-        self._log.info(
-            "strategy_mutation_received",
-            recommended_vector=recommended_vector,
-            target_service=target_service,
-        )
+        self.apply_strategy_mutation(message)
 
     async def _cleanup(self) -> None:
         """Remove all network toxics and unpause any paused services."""

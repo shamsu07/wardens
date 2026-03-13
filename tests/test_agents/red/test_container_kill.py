@@ -61,7 +61,7 @@ async def test_cleanup_called_on_round_end(bus: EventBus, mock_docker: object) -
             },
         )
     )
-    assert len(agent._killed) > 0
+    assert len(agent._paused_services) > 0
 
     await bus.publish(
         AgentMessage(
@@ -70,7 +70,7 @@ async def test_cleanup_called_on_round_end(bus: EventBus, mock_docker: object) -
             payload={"round_number": 1},
         )
     )
-    assert agent._killed == {}
+    assert agent._paused_services == set()
 
 
 @pytest.mark.asyncio
@@ -90,5 +90,5 @@ async def test_infrastructure_containers_never_targeted(bus: EventBus, mock_dock
         )
     )
 
-    for container_name in agent._killed:
+    for container_name in agent._paused_services:
         assert container_name not in PROTECTED_CONTAINERS

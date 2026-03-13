@@ -3,31 +3,14 @@
 from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
-import structlog
-
 from wardens.agents.base import BaseAgent
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 from wardens.clients.prometheus_client import MetricsUnavailableError, PrometheusClient
-
-logger = structlog.get_logger(__name__)
+from wardens.topology import MONITORED_SERVICES
 
 ANALYSIS_WINDOW_SECONDS: int = 60
 RANGE_STEP: str = "5s"
-
-MONITORED_SERVICES: list[str] = [
-    "frontend",
-    "productcatalogservice",
-    "cartservice",
-    "currencyservice",
-    "paymentservice",
-    "shippingservice",
-    "emailservice",
-    "checkoutservice",
-    "recommendationservice",
-    "adservice",
-]
-
 
 class AnomalyDetectorAgent(BaseAgent):
     """Blue-team agent that builds structured anomaly reports on SLO breach.
@@ -138,7 +121,7 @@ class AnomalyDetectorAgent(BaseAgent):
         for service_metrics in metrics_by_service.values():
             error_rate = service_metrics["error_rate_percent"]
             latency_ms = service_metrics["p99_latency_ms"]
-            restarts = service_metrics["restart_count"]
+            restarts = int(str(service_metrics["restart_count"]))
             if error_rate or latency_ms or restarts:
                 degraded_services.append(service_metrics)
 

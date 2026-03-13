@@ -12,7 +12,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from wardens.bus.messages import AgentMessage
+from wardens.bus.messages import AgentMessage, MessageType
 from wardens.orchestrator.game_state import GameState
 
 MAX_RECENT_EVENTS: int = 5
@@ -77,14 +77,14 @@ class Dashboard:
         """
         with self._lock:
             self._recent_events.append(message)
-            if message.type.value == "attack_initiated" and message.correlation_id:
+            if message.type == MessageType.ATTACK_INITIATED and message.correlation_id:
                 self._attack_started_at[message.correlation_id] = message.timestamp
-            elif message.type.value == "attack_completed" and message.correlation_id:
+            elif message.type == MessageType.ATTACK_COMPLETED and message.correlation_id:
                 self._attack_started_at.pop(message.correlation_id, None)
 
-            if message.type.value == "slo_breached":
+            if message.type == MessageType.SLO_BREACHED:
                 self._slo_breached = True
-            elif message.type.value == "slo_recovered":
+            elif message.type == MessageType.SLO_RECOVERED:
                 self._slo_breached = False
             self._live.update(self._render())
 

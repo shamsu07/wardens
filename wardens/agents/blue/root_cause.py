@@ -4,16 +4,12 @@ import json
 from typing import ClassVar
 
 import anthropic
-import structlog
 from pydantic import BaseModel
 
 from wardens.agents.base import BaseAgent
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
-from wardens.config import Config
 from wardens.orchestrator.prompts import build_root_cause_prompt
-
-logger = structlog.get_logger(__name__)
 
 
 class RootCauseAnalysis(BaseModel):
@@ -40,19 +36,16 @@ class RootCauseAgent(BaseAgent):
     def __init__(
         self,
         bus: EventBus,
-        config: Config,
         anthropic_client: anthropic.Anthropic,
     ) -> None:
         """Initialise the RootCauseAgent.
 
         Args:
             bus: Shared event bus.
-            config: Application configuration (holds the API key, indirectly).
             anthropic_client: Pre-constructed Anthropic API client.
 
         """
         super().__init__(self.AGENT_ID, bus)
-        self._config = config
         self._anthropic = anthropic_client
         self._recent_attacks: list[dict[str, object]] = []
 

@@ -4,28 +4,12 @@ import asyncio
 import contextlib
 from typing import ClassVar
 
-import structlog
-
 from wardens.agents.base import BaseAgent
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 from wardens.clients.prometheus_client import MetricsUnavailableError, PrometheusClient
 from wardens.config import Config
-
-logger = structlog.get_logger(__name__)
-
-MONITORED_SERVICES: list[str] = [
-    "frontend",
-    "productcatalogservice",
-    "cartservice",
-    "currencyservice",
-    "paymentservice",
-    "shippingservice",
-    "emailservice",
-    "checkoutservice",
-    "recommendationservice",
-    "adservice",
-]
+from wardens.topology import MONITORED_SERVICES
 
 
 class SentinelAgent(BaseAgent):

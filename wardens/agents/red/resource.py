@@ -3,14 +3,10 @@
 import uuid
 from typing import ClassVar
 
-import structlog
-
-from wardens.agents.base import BaseAgent
+from wardens.agents.red.common import StrategyAwareRedAgent, prioritized_targets
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 from wardens.clients.docker_client import DockerClient
-
-logger = structlog.get_logger(__name__)
 
 TARGET_SERVICES_BY_LEVEL: dict[int, list[str]] = {
     1: ["productcatalogservice"],
@@ -30,7 +26,7 @@ MEM_LIMIT_BY_LEVEL: dict[int, int] = {
 }
 
 
-class ResourceAgent(BaseAgent):
+class ResourceAgent(StrategyAwareRedAgent):
     """Red-team agent that constrains container CPU and memory limits.
 
     Subscribes to ROUND_START and STRATEGY_MUTATE. Saves original resource limits
@@ -51,13 +47,10 @@ class ResourceAgent(BaseAgent):
         super().__init__(self.AGENT_ID, bus)
         self._docker = docker
         self._original_limits: dict[str, dict[str, int]] = {}
-        self._preferred_target_service: str | None = None
 
     async def start(self) -> None:
         """Start the agent and register event subscriptions."""
-        self._bus.subscribe(MessageType.ROUND_START, self.handle)
-        self._bus.subscribe(MessageType.ROUND_END, self.handle)
-        self._bus.subscribe(MessageType.STRATEGY_MUTATE, self.handle)
+        self.subscribe_round_lifecycle()
         self._log.info("agent_started")
 
     async def stop(self) -> None:
@@ -89,18 +82,12 @@ class ResourceAgent(BaseAgent):
             message: ROUND_START message carrying escalation level.
 
         """
-        attack_vector = str(message.payload.get("attack_vector", ""))
-        if attack_vector != self.ATTACK_VECTOR:
-            self._log.debug("round_skipped_unselected", selected_vector=attack_vector)
+        selection = self.selected_round(message)
+        if selection is None:
             return
 
-        escalation_level = int(message.payload.get("escalation_level", 1))
-        target_service = str(
-            message.payload.get(
-                "target_service",
-                self._preferred_target_service or "",
-            )
-        )
+        escalation_level = selection.escalation_level
+        target_service = selection.target_service
         targets = self._resolve_targets(escalation_level, target_service)
         cpu_quota = CPU_QUOTA_BY_LEVEL.get(escalation_level, CPU_QUOTA_BY_LEVEL[1])
         mem_limit = MEM_LIMIT_BY_LEVEL.get(escalation_level, MEM_LIMIT_BY_LEVEL[1])
@@ -153,17 +140,7 @@ class ResourceAgent(BaseAgent):
             message: STRATEGY_MUTATE message with new parameters.
 
         """
-        recommended_vector = str(message.payload.get("recommended_vector", ""))
-        if recommended_vector != self.ATTACK_VECTOR:
-            return
-
-        target_service = str(message.payload.get("target_service", ""))
-        self._preferred_target_service = target_service
-        self._log.info(
-            "strategy_mutation_received",
-            recommended_vector=recommended_vector,
-            target_service=target_service,
-        )
+        self.apply_strategy_mutation(message)
 
     async def _restore_resources(self) -> None:
         """Restore all containers to their original resource limits."""
@@ -183,18 +160,15 @@ class ResourceAgent(BaseAgent):
 
     def _resolve_targets(self, escalation_level: int, target_service: str) -> list[str]:
         """Resolve which services to starve for the selected round."""
-        targets: list[str] = []
-        if target_service:
-            targets.append(target_service)
-
-        for service in TARGET_SERVICES_BY_LEVEL.get(escalation_level, TARGET_SERVICES_BY_LEVEL[1]):
-            if service not in targets:
-                targets.append(service)
-
-        max_targets = len(
-            TARGET_SERVICES_BY_LEVEL.get(escalation_level, TARGET_SERVICES_BY_LEVEL[1])
+        level_targets = TARGET_SERVICES_BY_LEVEL.get(
+            escalation_level,
+            TARGET_SERVICES_BY_LEVEL[1],
         )
-        return targets[:max_targets]
+        return prioritized_targets(
+            target_service,
+            level_targets,
+            limit=len(level_targets),
+        )
 
     def _assert_restored_limits(
         self,

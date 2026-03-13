@@ -58,9 +58,6 @@ def _ensure_runtime_stack() -> None:
         "up",
         "-d",
         "--force-recreate",
-        "frontend",
-        "checkoutservice",
-        "loadgenerator",
         cwd=REPO_ROOT,
     )
 
@@ -78,18 +75,32 @@ def _prometheus_query(query: str) -> dict[str, object]:
     return json.loads(response.stdout)
 
 
-def _wait_for_probe_success(timeout_seconds: float = 60.0) -> None:
-    """Wait until Prometheus observes a healthy frontend probe."""
+def _wait_for_probe_success(timeout_seconds: float = 180.0) -> None:
+    """Wait until Prometheus observes a stable healthy frontend probe."""
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        result = _prometheus_query('probe_success{job="frontend_probe",target_service="frontend"}')
-        data = result.get("data", {})
-        if isinstance(data, dict) and data.get("result"):
-            value = data["result"][0].get("value", [None, "0"])
-            if str(value[1]) == "1":
+        probe_success = _prometheus_query(
+            'probe_success{job="frontend_probe",target_service="frontend"}'
+        )
+        probe_status = _prometheus_query(
+            'probe_http_status_code{job="frontend_probe",target_service="frontend"}'
+        )
+        error_rate = _prometheus_query(
+            "100 * (1 - avg_over_time("
+            'probe_success{job="frontend_probe",target_service="frontend"}[1m]))'
+        )
+        for result in (probe_success, probe_status, error_rate):
+            data = result.get("data", {})
+            if not isinstance(data, dict) or not data.get("result"):
+                break
+        else:
+            success_value = str(probe_success["data"]["result"][0]["value"][1])
+            status_value = str(probe_status["data"]["result"][0]["value"][1])
+            error_rate_value = float(str(error_rate["data"]["result"][0]["value"][1]))
+            if success_value == "1" and status_value == "200" and error_rate_value <= 1.0:
                 return
         time.sleep(2.0)
-    raise AssertionError("Prometheus never observed a healthy frontend probe")
+    raise AssertionError("Prometheus never observed a stable healthy frontend probe")
 
 
 def _fake_anthropic_client() -> object:
@@ -141,6 +152,7 @@ async def test_runtime_smoke_headless_restores_resources(monkeypatch: pytest.Mon
         initial_target_service="productcatalogservice",
     )
     await _run(config)
+    _wait_for_probe_success(timeout_seconds=180.0)
 
     docker = DockerClient(socket_url=DOCKER_SOCKET)
     limits = docker.get_container_resource_limits("productcatalogservice")

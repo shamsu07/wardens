@@ -3,19 +3,17 @@
 import uuid
 from typing import ClassVar
 
-import structlog
-
-from wardens.agents.base import BaseAgent
+from wardens.agents.red.common import StrategyAwareRedAgent, prioritized_targets
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 from wardens.clients.toxiproxy_client import ToxiproxyClient
+from wardens.topology import toxiproxy_proxy_by_upstream_service, toxiproxy_proxy_names
 
-logger = structlog.get_logger(__name__)
-
+ALL_PROXY_TARGETS: list[str] = list(toxiproxy_proxy_names())
 PROXY_TARGETS_BY_LEVEL: dict[int, list[str]] = {
-    1: ["frontend_productcatalog"],
-    2: ["frontend_productcatalog", "frontend_cart"],
-    3: ["frontend_productcatalog", "frontend_cart", "checkout_payment", "checkout_email"],
+    1: ALL_PROXY_TARGETS[:1],
+    2: ALL_PROXY_TARGETS[:2],
+    3: ALL_PROXY_TARGETS,
 }
 
 LATENCY_MS_BY_LEVEL: dict[int, int] = {
@@ -31,15 +29,10 @@ BANDWIDTH_RATE_BY_LEVEL: dict[int, int] = {
     3: 25,
 }
 DEFAULT_BANDWIDTH_RATE: int = BANDWIDTH_RATE_BY_LEVEL[1]
-PROXY_BY_SERVICE: dict[str, str] = {
-    "productcatalogservice": "frontend_productcatalog",
-    "cartservice": "frontend_cart",
-    "paymentservice": "checkout_payment",
-    "emailservice": "checkout_email",
-}
+PROXY_BY_SERVICE: dict[str, str] = toxiproxy_proxy_by_upstream_service()
 
 
-class NetworkChaosAgent(BaseAgent):
+class NetworkChaosAgent(StrategyAwareRedAgent):
     """Red-team agent that injects network faults via Toxiproxy.
 
     Subscribes to ROUND_START and STRATEGY_MUTATE. For each round it injects
@@ -62,20 +55,14 @@ class NetworkChaosAgent(BaseAgent):
         super().__init__(self.AGENT_ID, bus)
         self._toxiproxy = toxiproxy
         self._active_proxies: list[str] = []
-        self._preferred_target_service: str | None = None
-        self._running = False
 
     async def start(self) -> None:
         """Start the agent and register event subscriptions."""
-        self._running = True
-        self._bus.subscribe(MessageType.ROUND_START, self.handle)
-        self._bus.subscribe(MessageType.ROUND_END, self.handle)
-        self._bus.subscribe(MessageType.STRATEGY_MUTATE, self.handle)
+        self.subscribe_round_lifecycle()
         self._log.info("agent_started")
 
     async def stop(self) -> None:
         """Gracefully stop the agent, removing all active toxics."""
-        self._running = False
         await self._cleanup_toxics()
         self._log.info("agent_stopped")
 
@@ -103,22 +90,18 @@ class NetworkChaosAgent(BaseAgent):
             message: ROUND_START message carrying escalation level and config.
 
         """
-        attack_vector = str(message.payload.get("attack_vector", ""))
-        if attack_vector != self.ATTACK_VECTOR:
-            self._log.debug("round_skipped_unselected", selected_vector=attack_vector)
+        selection = self.selected_round(message)
+        if selection is None:
             return
 
-        escalation_level = int(message.payload.get("escalation_level", 1))
-        target_service = str(
-            message.payload.get(
-                "target_service",
-                self._preferred_target_service or "",
-            )
-        )
+        escalation_level = selection.escalation_level
+        target_service = selection.target_service
         latency_ms = int(
-            message.payload.get(
+            str(
+                message.payload.get(
                 "latency_ms",
                 LATENCY_MS_BY_LEVEL.get(escalation_level, DEFAULT_LATENCY_MS),
+                )
             )
         )
         bandwidth_rate = BANDWIDTH_RATE_BY_LEVEL.get(escalation_level, DEFAULT_BANDWIDTH_RATE)
@@ -182,17 +165,7 @@ class NetworkChaosAgent(BaseAgent):
             message: STRATEGY_MUTATE message with new parameters.
 
         """
-        recommended_vector = str(message.payload.get("recommended_vector", ""))
-        if recommended_vector != self.ATTACK_VECTOR:
-            return
-
-        target_service = str(message.payload.get("target_service", ""))
-        self._preferred_target_service = target_service
-        self._log.info(
-            "strategy_mutation_received",
-            recommended_vector=recommended_vector,
-            target_service=target_service,
-        )
+        self.apply_strategy_mutation(message)
 
     async def _cleanup_toxics(self) -> None:
         """Remove all toxics injected by this agent."""
@@ -206,14 +179,10 @@ class NetworkChaosAgent(BaseAgent):
 
     def _resolve_targets(self, escalation_level: int, target_service: str) -> list[str]:
         """Resolve which proxies to degrade for the selected round."""
-        targets: list[str] = []
-        targeted_proxy = PROXY_BY_SERVICE.get(target_service)
-        if targeted_proxy:
-            targets.append(targeted_proxy)
-
-        for proxy_name in PROXY_TARGETS_BY_LEVEL.get(escalation_level, PROXY_TARGETS_BY_LEVEL[1]):
-            if proxy_name not in targets:
-                targets.append(proxy_name)
-
-        max_targets = len(PROXY_TARGETS_BY_LEVEL.get(escalation_level, PROXY_TARGETS_BY_LEVEL[1]))
-        return targets[:max_targets]
+        level_targets = PROXY_TARGETS_BY_LEVEL.get(escalation_level, PROXY_TARGETS_BY_LEVEL[1])
+        targeted_proxy = PROXY_BY_SERVICE.get(target_service, "")
+        return prioritized_targets(
+            targeted_proxy,
+            level_targets,
+            limit=len(level_targets),
+        )

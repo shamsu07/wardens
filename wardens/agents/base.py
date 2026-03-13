@@ -7,8 +7,6 @@ import structlog
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage
 
-logger = structlog.get_logger(__name__)
-
 
 class BaseAgent(ABC):
     """Abstract base class that all WARDENS agents must implement.

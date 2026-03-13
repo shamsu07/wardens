@@ -2,26 +2,18 @@
 
 from typing import ClassVar
 
-import structlog
-
 from wardens.agents.base import BaseAgent
 from wardens.bus.event_bus import EventBus
 from wardens.bus.messages import AgentMessage, MessageType
 from wardens.clients.docker_client import DockerClient
 from wardens.clients.toxiproxy_client import ToxiproxyClient
-
-logger = structlog.get_logger(__name__)
+from wardens.topology import toxiproxy_proxy_names
 
 KNOWN_ACTIONS: frozenset[str] = frozenset(
     {"restart_container", "remove_toxics", "restore_resources"}
 )
 
-PROXY_NAMES: list[str] = [
-    "frontend_productcatalog",
-    "frontend_cart",
-    "checkout_payment",
-    "checkout_email",
-]
+PROXY_NAMES: tuple[str, ...] = toxiproxy_proxy_names()
 
 
 class RemediationAgent(BaseAgent):

@@ -37,7 +37,7 @@ class DockerClient:
 
         """
         try:
-            return self._client.containers.get(name)  # type: ignore[return-value]
+            return self._client.containers.get(name)
         except NotFound:
             # Compose-managed containers are often named "<project>-<service>-1".
             matches = self._client.containers.list(
@@ -45,7 +45,7 @@ class DockerClient:
                 filters={"label": f"com.docker.compose.service={name}"},
             )
             if matches:
-                return matches[0]  # type: ignore[return-value]
+                return matches[0]
             raise
 
     def stop_container(self, name: str) -> None:
@@ -135,8 +135,8 @@ class DockerClient:
         container = self.get_container(name)
         host_config: dict[str, object] = container.attrs["HostConfig"]
         return {
-            "cpu_quota": int(host_config.get("CpuQuota", 0)),
-            "mem_limit": int(host_config.get("Memory", 0)),
+            "cpu_quota": int(str(host_config.get("CpuQuota", 0))),
+            "mem_limit": int(str(host_config.get("Memory", 0))),
         }
 
     def restore_container_resources(

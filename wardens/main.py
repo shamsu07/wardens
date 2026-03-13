@@ -21,52 +21,34 @@ from wardens.clients.toxiproxy_client import ToxiproxyClient
 from wardens.config import Config
 from wardens.logging import configure_logging
 from wardens.orchestrator.orchestrator import OrchestratorAgent
+from wardens.topology import load_toxiproxy_proxies
 from wardens.ui.dashboard import Dashboard
 
 logger = structlog.get_logger(__name__)
 
-PROXY_DEFINITIONS: list[dict[str, str]] = [
-    {
-        "name": "frontend_productcatalog",
-        "listen": "0.0.0.0:8475",
-        "upstream": "productcatalogservice:3550",
-    },
-    {
-        "name": "frontend_cart",
-        "listen": "0.0.0.0:8476",
-        "upstream": "cartservice:7070",
-    },
-    {
-        "name": "checkout_payment",
-        "listen": "0.0.0.0:8477",
-        "upstream": "paymentservice:50051",
-    },
-    {
-        "name": "checkout_email",
-        "listen": "0.0.0.0:8478",
-        "upstream": "emailservice:8080",
-    },
-]
-
 
 def _setup_toxiproxy_proxies(toxiproxy: ToxiproxyClient) -> None:
-    """Idempotently create Toxiproxy proxies for the four critical service links.
-
-    If a proxy already exists, the creation error is silently ignored.
+    """Idempotently create the shared Toxiproxy proxies used by the target stack.
 
     Args:
         toxiproxy: The Toxiproxy client to use for proxy creation.
 
     """
-    for defn in PROXY_DEFINITIONS:
+    for proxy in load_toxiproxy_proxies():
         try:
-            toxiproxy.create_proxy(
-                name=defn["name"],
-                listen=defn["listen"],
-                upstream=defn["upstream"],
-            )
+            toxiproxy.get_proxy(proxy.name)
         except Exception:
-            logger.debug("proxy_already_exists_or_create_failed", name=defn["name"])
+            try:
+                toxiproxy.create_proxy(
+                    name=proxy.name,
+                    listen=proxy.listen,
+                    upstream=proxy.upstream,
+                )
+            except Exception:
+                logger.exception("proxy_bootstrap_failed", name=proxy.name)
+                raise
+        else:
+            logger.debug("proxy_already_exists", name=proxy.name)
 
 
 async def _run(config: Config) -> None:
@@ -103,7 +85,7 @@ async def _run(config: Config) -> None:
         CascadeAgent(bus=bus, toxiproxy=toxiproxy, docker=docker),
         SentinelAgent(bus=bus, prometheus=prometheus, config=config),
         AnomalyDetectorAgent(bus=bus, prometheus=prometheus),
-        RootCauseAgent(bus=bus, config=config, anthropic_client=anthropic_client),
+        RootCauseAgent(bus=bus, anthropic_client=anthropic_client),
         RemediationAgent(bus=bus, docker=docker, toxiproxy=toxiproxy),
         orchestrator,
     ]
@@ -131,7 +113,7 @@ async def _run(config: Config) -> None:
 
 def main() -> None:
     """Load config, configure logging, and run the game loop."""
-    config = Config()
+    config = Config()  # type: ignore[call-arg]
     configure_logging(config.log_level)
     logger.info("wardens_starting", total_rounds=config.total_rounds)
     asyncio.run(_run(config))

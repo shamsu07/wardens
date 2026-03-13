@@ -1,168 +1,173 @@
 # WARDENS
 
-Autonomous chaos engineering platform: red-team agents attack, blue-team agents defend.
+WARDENS is a local chaos-engineering sandbox. Red-team agents inject faults into
+the Google Online Boutique demo app, blue-team agents detect and remediate them,
+and the orchestrator scores each round as an adversarial game.
 
----
+## What Runs
 
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                          WARDENS Process                            │
-│                                                                     │
-│  ┌──────────────────────────────────────────────────────────────┐   │
-│  │                        EventBus                              │   │
-│  │  (async pub/sub — no agent holds a ref to another agent)     │   │
-│  └────────────────────────────┬─────────────────────────────────┘   │
-│                               │ AgentMessage                        │
-│        ┌──────────────────────┼───────────────────────┐             │
-│        │                      │                       │             │
-│   ┌────▼──────┐         ┌─────▼────┐          ┌──────▼──────┐      │
-│   │ Red Team  │         │ Blue Team│          │Orchestrator │      │
-│   │ Agents    │         │ Agents   │          │  Agent      │      │
-│   │           │         │          │          │             │      │
-│   │ • Network │         │ •Sentinel│          │ • GameState │      │
-│   │   Chaos   │         │ •Anomaly │          │ • Scorer    │      │
-│   │ • Resource│         │  Detect. │          │ • Strategy  │      │
-│   │   Starve  │         │ •Root    │          │   Mutation  │      │
-│   │ • Container│        │  Cause   │          │   (Claude)  │      │
-│   │   Kill    │         │ •Remedi- │          │             │      │
-│   │ • Cascade │         │  ation   │          │             │      │
-│   └─────┬─────┘         └────┬─────┘          └──────┬──────┘      │
-│         │                    │                        │             │
-│   ┌─────▼────────────────────▼────────────────────────▼──────┐      │
-│   │                     Client Layer                         │      │
-│   │   DockerClient │ ToxiproxyClient │ PrometheusClient      │      │
-│   └──────────┬───────────────┬──────────────┬────────────────┘      │
-└──────────────┼───────────────┼──────────────┼─────────────────────── ┘
-               │               │              │
-       ┌───────▼───┐   ┌───────▼───┐  ┌──────▼──────┐
-       │  Docker   │   │Toxiproxy  │  │ Prometheus  │
-       │  Daemon   │   │(API :8474)│  │ (:9090)     │
-       └───────────┘   └───────────┘  └─────────────┘
-               │
-       ┌───────▼────────────────────────────────────┐
-       │       Online Boutique (target stack)        │
-       │  frontend · productcatalog · cart · ...     │
-       │  (11 microservices on wardens-net)          │
-       └─────────────────────────────────────────────┘
-```
-
-### Key design decisions
-
-- All inter-agent communication is via `AgentMessage` objects on the `EventBus`. No agent holds a direct reference to another.
-- Red team agents clean up their injected faults on `ROUND_END` or `stop()`.
-- Blue team agents detect, analyse (via Claude), and remediate autonomously.
-- The `OrchestratorAgent` calls Claude to evolve the red team strategy when the blue team win rate exceeds 70% over the last 3 rounds.
-
----
+- `wardens.main` starts the orchestrator, red agents, blue agents, and the Rich dashboard.
+- `docker-compose.yml` starts the observability and fault-injection infrastructure.
+- `target/docker-compose.yml` starts the Online Boutique target app and a load generator.
+- Prometheus scrapes real frontend health through Blackbox Exporter, so the game uses actual user-facing SLO data.
 
 ## Prerequisites
 
 - Python 3.13+
-- [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
-- Docker + Docker Compose v2
+- [`uv`](https://docs.astral.sh/uv/)
+- Docker Engine with Compose v2
 - An Anthropic API key
 
----
-
-## Setup
-
-### 1. Clone and install dependencies
+## Quick Start
 
 ```bash
-git clone https://github.com/yourname/wardens.git
-cd wardens
+cd /path/to/wardens
 uv sync --extra dev
-```
-
-### 2. Configure environment
-
-```bash
 cp .env.example .env
-# Edit .env and set ANTHROPIC_API_KEY at minimum
 ```
 
-### 3. Start the WARDENS infrastructure stack
+Edit `.env` and set at least:
 
-```bash
-docker compose up -d
+```env
+ANTHROPIC_API_KEY=your_real_key_here
 ```
 
-This starts: Toxiproxy (`:8474`), Prometheus (`:9090`), cAdvisor, and Grafana (`:3000`).
-
-### 4. Start the Online Boutique target stack
+Create the shared Docker network once:
 
 ```bash
-# First, create the shared network if it doesn't exist:
 docker network create wardens-net
-
-docker compose -f target/docker-compose.yml up -d
 ```
 
-Wait ~60 seconds for all 11 microservices to become healthy.
+Start the infrastructure stack:
 
-### 5. Run WARDENS
+```bash
+docker compose up -d --force-recreate
+```
+
+Start the target application stack:
+
+```bash
+docker compose -f target/docker-compose.yml up -d --force-recreate
+```
+
+Run WARDENS with the live terminal dashboard:
 
 ```bash
 uv run python -m wardens.main
 ```
 
----
-
-## Observing the Dashboard
-
-The terminal renders a live [Rich](https://github.com/Textualize/rich) dashboard that refreshes every second:
-
-```
-┌──────────────────── Autonomous Chaos Engineering ────────────────────┐
-│ WARDENS  Round 3  |  Escalation Level 2  |  14:32:17 UTC             │
-└──────────────────────────────────────────────────────────────────────┘
-┌── Scores & Attacks ─────────────┐  ┌── Recent Events ───────────────┐
-│ Team        Score               │  │ Time     Sender       Type      │
-│ Red Team    6.0                 │  │ 14:32:15 sentinel     slo_breach│
-│ Blue Team   8.0                 │  │ 14:32:14 anomaly_det  anomaly.. │
-│                                 │  │ 14:32:13 root_cause   root_cau. │
-│ Active Attacks                  │  │ 14:32:11 remediation  remediat. │
-│ a3f1b2c4...  age: 12s           │  │ 14:32:09 orchestrator round_sta│
-└─────────────────────────────────┘  └────────────────────────────────┘
-┌──────────────────── SLO Status ──────────────────────────────────────┐
-│ SLO: HEALTHY                                                         │
-└──────────────────────────────────────────────────────────────────────┘
-```
-
-Structured logs are written to stderr alongside the dashboard.
-
----
-
-## Sample Round Output
-
-```
-{"event": "round_starting", "round": 1, "escalation_level": 1, "attack_vector": "network_chaos"}
-{"event": "network_chaos_injected", "proxy": "frontend_productcatalog", "latency_ms": 300}
-{"event": "attack_completed", "attack_type": "network_chaos", "targets": ["frontend_productcatalog"]}
-{"event": "slo_breached_published", "agent_id": "sentinel"}
-{"event": "anomaly_report_published", "degraded_services": [{"service": "frontend", "p99_latency_ms": 842.3}]}
-{"event": "root_cause_published", "suspected_vector": "network_chaos", "confidence": 0.91}
-{"event": "remediation_applied", "action": "remove_toxics", "target": "frontend_productcatalog"}
-{"event": "round_scored", "round": 1, "red": 0.0, "blue": 4.0}
-{"event": "game_loop_finished", "total_red": 12.0, "total_blue": 28.0}
-```
-
----
-
-## Running Tests
+For a non-interactive run:
 
 ```bash
-uv run pytest --cov=wardens --cov-report=term-missing
+HEADLESS=true uv run python -m wardens.main
 ```
 
----
+## Services
 
-## Linting and Type Checking
+- Frontend: `http://localhost/`
+- Prometheus: `http://localhost:9090`
+- Grafana: `http://localhost:3000`
+- Grafana login: `admin` / `admin`
+- Toxiproxy API: `http://localhost:8474`
+
+## Dashboard
+
+The default run uses a Rich dashboard in your terminal. It shows:
+
+- current round and escalation level
+- cumulative red and blue scores
+- active attacks by correlation ID
+- recent bus events
+- current SLO status
+
+Structured JSON logs are still written while the dashboard is running.
+
+## Useful Prometheus Queries
+
+These are the most useful starter queries when you want to understand a run:
+
+```promql
+probe_success{job="frontend_probe",target_service="frontend"}
+```
+
+```promql
+probe_http_status_code{job="frontend_probe",target_service="frontend"}
+```
+
+```promql
+100 * (1 - avg_over_time(probe_success{job="frontend_probe",target_service="frontend"}[1m]))
+```
+
+```promql
+quantile_over_time(0.99, probe_duration_seconds{job="frontend_probe",target_service="frontend"}[1m]) * 1000
+```
+
+Interpretation:
+
+- `probe_success = 1` means the frontend is healthy from Prometheus' perspective.
+- `probe_success = 0` means the frontend probe is failing.
+- `probe_http_status_code = 200` means the frontend is responding successfully.
+
+## Configuration
+
+The full runtime configuration lives in `.env`. Common knobs:
+
+- `TOTAL_ROUNDS`
+- `ROUND_DURATION_SECONDS`
+- `POST_ROUND_OBSERVATION_SECONDS`
+- `POLL_INTERVAL_SECONDS`
+- `SLO_LATENCY_P99_MS`
+- `SLO_ERROR_RATE_PERCENT`
+- `HEADLESS`
+- `INITIAL_ATTACK_VECTOR`
+- `INITIAL_TARGET_SERVICE`
+- `LOG_LEVEL`
+
+See [`.env.example`](./.env.example) for the full template.
+
+## Development
+
+Run the fast local checks:
 
 ```bash
-uv run ruff check wardens/
-uv run ruff format wardens/
-uv run mypy --strict wardens/
+uv run ruff check .
+uv run pytest -q
+```
+
+Run the real Docker/Toxiproxy/Prometheus smoke test:
+
+```bash
+WARDENS_RUN_RUNTIME_SMOKE=1 ./.venv/bin/pytest -q tests/test_runtime_smoke.py -rs
+```
+
+## Troubleshooting
+
+If the frontend probe stays unhealthy:
+
+1. Confirm both stacks are on the same shared network:
+
+```bash
+docker inspect wardens-toxiproxy-1 --format '{{json .NetworkSettings.Networks}}'
+docker inspect target-frontend-1 --format '{{json .NetworkSettings.Networks}}'
+```
+
+2. Confirm Toxiproxy booted the expected listeners:
+
+```bash
+docker exec wardens-toxiproxy-1 /toxiproxy-cli list
+```
+
+3. Check the live frontend probe:
+
+```bash
+curl -sS 'http://localhost:9090/api/v1/query?query=probe_success{job="frontend_probe",target_service="frontend"}'
+```
+
+4. If needed, recreate both stacks:
+
+```bash
+docker compose down
+docker compose -f target/docker-compose.yml down
+docker compose up -d --force-recreate
+docker compose -f target/docker-compose.yml up -d --force-recreate
 ```
